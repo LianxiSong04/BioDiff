@@ -121,17 +121,22 @@ def dps_sample(
         sig_b = sig_cur.expand(B)
 
         if backprop_through_denoiser:
-            # PERF: measured ~8 s per step at batch 8, versus ~1.7 s for a
-            # comparable training step -- so a 48-window / 128-step run costs
-            # over an hour. Two compounding reasons, both fixable:
-            #   1. Every parameter still has `requires_grad=True`, so autograd
-            #      builds and walks the full parameter graph even though only
-            #      d(loss)/d(s_in) is ever used. Freezing the denoiser's
-            #      parameters for the duration of sampling should cut most of it.
-            #   2. Gradient checkpointing is active (it must be -- see
-            #      ScoreNet._run), so every block is recomputed in backward.
-            # Left as-is for now because correctness was the Phase 1 question,
-            # but this is the first thing to fix before scaling the evaluation.
+            # PERF: measured >8 s per step at batch 8, versus ~1.7 s for a
+            # comparable training step -- a 48-window / 128-step run took over
+            # two hours. Reasons, in order of size:
+            #   1. This runs in fp32. Training wraps its step in bf16 autocast;
+            #      nothing here does, so every matmul gives up the tensor-core
+            #      path. This is most of the gap.
+            #   2. Every parameter still has `requires_grad=True`, so autograd
+            #      walks the whole parameter graph even though only
+            #      d(loss)/d(s_in) is used. Freezing the denoiser's parameters
+            #      for the duration of sampling would trim it further.
+            #   3. Gradient checkpointing is active (it must be -- see
+            #      ScoreNet._run), so blocks are recomputed in backward.
+            # Left in fp32 deliberately for now: correctness was the Phase 1
+            # question, and the guidance gradient's precision is not something
+            # to trade away before the prior itself works. Fix (1) and (2)
+            # before scaling the evaluation up.
             with torch.enable_grad():
                 s_in = s.detach().requires_grad_(True)
                 s_hat0 = denoiser(s_in, sig_b)

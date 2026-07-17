@@ -193,19 +193,47 @@ Phase 1 is a **de-risking exercise**, and its claims are correspondingly narrow:
   inverse structurally cannot offer — a calibrated posterior over `p(s|x)` when
   385 of 448 source dimensions are unconstrained by the data.
 
+### Measured results (6000-step prior, `runs/phase1/report.json`)
+
+Source recovery, matched head model, scored against `effective_active_mask`
+(n=15 windows with an emitting source):
+
+| method | peak err (median) | p90 | hit@20mm | detection AUC | dispersion | rel. residual |
+|---|---|---|---|---|---|---|
+| oracle | 0.0mm | 0.0 | 100% | 0.999 | 44.7mm | — |
+| chance | 55.5mm | 89.1 | 0% | 0.460 | 56.3mm | — |
+| MNE | 16.5mm | 92.4 | 53% | 0.751 | 51.6mm | — |
+| **sLORETA** | **0.0mm** | 72.6 | 67% | **0.928** | 50.8mm | — |
+| **DPS** | 41.7mm | 85.9 | 20% | **0.570** | 57.1mm | **0.380** |
+
+Distributional realism, generated vs held-out simulation (n=64): log-spectral
+distance 0.25 decades, spectral slope −2.25 vs −2.40, peak-to-peak 15.3 vs 18.2
+µV, inter-channel correlation **0.995**, covariance Frobenius 0.096. MMD 0.114
+against a null of −0.003 — i.e. still distinguishable, and the band breakdown
+says why: theta 0.073 vs 0.238, alpha 0.792 vs 0.582. Too little theta and too
+much alpha is the *same* defect seen from scalp space, because the ~4 Hz
+spike-wave lives in the focal patches the prior under-generates.
+
 ### What Phase 1 has and hasn't shown
 
-**Shown.** The loop closes and every piece is verified end-to-end: a fixed
-lead field, an NMM corpus with ground truth, a trained source prior, generation
+**Shown.** The loop closes and every piece is verified end-to-end: a fixed lead
+field, an NMM corpus with ground truth, a trained source prior, generation
 through `L`, DPS inversion through the same `L`, and calibrated metrics (oracle
-scores ~0mm/AUC 0.999, chance scores 0.500). Generated scalp EEG is
-distributionally close to held-out simulation on every scalp-space measure.
+0.0mm / AUC 0.999; chance 0.460). Generated scalp EEG is close to held-out
+simulation on every scalp-space measure, and the DPS guidance provably works —
+its residual falls to 0.380, the noise floor at these SNRs.
 
-**Not shown.** Useful source recovery. DPS currently localizes at chance
-because the prior is too diffuse (above). This is the honest Phase 1 verdict,
-and it is what the phase was for: the risk is now *located* — in prior capacity
-and the training objective, not in the operator-in-the-loop idea, whose
-plumbing is confirmed working by the residual dropping to the noise floor.
+**Not shown.** Useful source recovery. DPS reaches AUC 0.570 against chance
+0.460 and sLORETA's 0.928: barely above chance, and well behind a linear
+inverse that costs one matrix multiply. It *fits the data* and still fails to
+localize, which is exactly what 385 null dimensions plus a diffuse prior
+predicts.
+
+This is the honest Phase 1 verdict, and it is what the phase was for: the risk
+is now *located*. It is not the operator-in-the-loop idea (plumbing confirmed by
+the residual), and it is not model capacity (the denoiser reconstructs real
+focal sources at rel_err 0.001). It is that the sampling trajectory does not
+create focal structure from noise.
 
 **The next thing to try**, in order — note that scaling the model is *not* first,
 because the denoiser already reproduces focality at 1.86 M params:
