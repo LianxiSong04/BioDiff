@@ -1,0 +1,223 @@
+# BioDiff — Forward-Operator-Guided Diffusion for Paired Source–Scalp EEG
+
+Phase 1 implementation of the concept note *"Forward-Operator-Guided Diffusion for
+Paired Source–Scalp EEG Generation"*.
+
+The central bet: the map from cortical sources to scalp electrodes,
+`x = L·s + η`, is **linear and known**, so it does not need to be learned. That
+collapses the problem to learning one object — a diffusion prior over cortical
+source activity `p(s)` — with the fixed lead field `L` bridging it to scalp
+space in both directions:
+
+- **Generate:** `s ~ p(s)` → `x = L·s + η` → emit paired `(s, x)` with exact
+  physical consistency and ground-truth labels.
+- **Image:** given real `x`, use `L` as the measurement operator to sample
+  `p(s | x)` by diffusion posterior sampling.
+
+**Phase 1 scope** is the fully-simulated MVP: prove the core loop at low risk.
+Everything here is simulation; no real EEG is involved. See *Status* below for
+what is and isn't established.
+
+## Pipeline
+
+```
+scripts/01_simulate.py    fsaverage head model -> lead field L
+                          Jansen-Rit NMM -> data/sources-{train,val,test}.h5
+scripts/02_train.py       diffusion prior over source windows -> runs/{name}/ckpt.pt
+scripts/03_evaluate.py    realism + source recovery + cross-head-model -> runs/{name}/report.json
+```
+
+```bash
+uv sync --extra dev
+uv run python scripts/01_simulate.py --config configs/phase1.yaml   # ~16 min
+uv run python scripts/02_train.py    --config configs/phase1.yaml   # ~2.8 h (6000 steps)
+uv run python scripts/03_evaluate.py --config configs/phase1.yaml
+uv run python -m pytest tests/ -q
+```
+
+## The pieces
+
+| Module | Role |
+|---|---|
+| `forward/leadfield.py` | Builds `L` (64 electrodes × 448 parcels) from the fsaverage template via MNE. Fixed physics, never trained. |
+| `simulate/jansen_rit.py` | Coupled Jansen-Rit neural mass model, batched on GPU. |
+| `simulate/connectome.py` | Geometric surrogate connectome + conduction delays. |
+| `simulate/dataset.py` | Samples regimes/patches, writes the HDF5 corpus. |
+| `models/score_net.py` | The **only** learned component: U-Net over time + graph conv over cortex. |
+| `models/diffusion.py` | EDM preconditioning, loss, Heun sampler. |
+| `projection.py` | `x = L·s + η` and the measurement-noise model. |
+| `generate.py` | Generation direction: sample prior → project → paired data. |
+| `inverse/dps.py` | Inverse direction: diffusion posterior sampling. |
+| `inverse/baselines.py` | MNE / sLORETA linear inverses, as comparators. |
+| `evaluation/` | Localization, distributional realism. |
+
+## Key facts established while building
+
+These were **measured**, not assumed, and several contradict the obvious guess.
+
+**The inverse problem is genuinely ill-posed, by design.** `aparc_sub` (448
+parcels) is the default rather than `aparc` (68). With 64 electrodes and an
+average reference, `rank(L) = 63` either way — but 68 parcels leaves a null
+space of 5, while 448 leaves **385**. That is the "many sources, few sensors"
+regime the prior has to carry. It also means `cond(L)` is a meaningless ~1e16;
+the null-space dimension is the number that matters.
+
+**NMM regimes must be tuned inside the coupled network, not on isolated
+columns.** An isolated column at `A=5.0, B=40` gives sharp spikes (kurtosis
+8.1). Embedded in the network, coupling from firing background neighbours lifts
+its effective drive out of the low-drive band the regime needs, and it collapses
+below kurtosis 2.2 — ending up *smaller and smoother* than the background it is
+meant to stand out from.
+
+**Connectome density is load-bearing.** Parcels tile the cortex at ~10mm
+spacing, so neighbour count grows as cutoff². At a 60mm cutoff each parcel
+averages input from ~124 others and the coupling term becomes a *global mean
+field*, which washes out local dynamics and destroys the epileptiform regimes
+(patch kurtosis 27 → 3.5). At 30mm the median in-degree is 27 (~6% density) and
+they survive.
+
+**Jansen-Rit has a large DC offset that must be removed.** `y1 - y2` sits at a
+standing ~+15 nA·m for alpha and ~−6 for epileptiform regimes, with the signal
+riding on top. It is not a physiological dipole — real EEG is AC-coupled — and
+left in it both projects to a DC scalp potential no recording has and swamps the
+prior's input (the offset is ~6× the fluctuation of interest). It also silently
+inflates pooled kurtosis (3.04 vs a true 2.22), which is how an early tuning
+pass talked itself into the wrong parameters.
+
+**The measurement noise fixes the simulator's spectral flaw.** Clean `L·s` has a
+−4.8 log-log slope; real EEG is −1 to −2. Jansen-Rit is a lowpass system, and
+the broadband floor real EEG shows is largely asynchronous background activity —
+so generating correlated noise by projecting *random cortical activity through
+the same `L`* both gives the right spatial correlation (0.40 inter-channel, vs
+0.02 for white sensor noise) and brings the slope to −2.4 (−1.7 at 0 dB SNR).
+
+**13.5% of "active" patches never ignite.** The simulator labels a parcel active
+by *intent*; Jansen-Rit has a quiescent fixed point, and patches that land there
+emit less power than background (5th percentile: 0.04× background, vs ~39× for
+those that fire — whether they ignite depends on network drive, median K=6.2 vs
+3.1). Scoring an inverse solver on finding a source that emits no field is not a
+hard test but an impossible one. `effective_active_mask` separates intent from
+detectability; against it the oracle scores AUC **0.999** rather than 0.874,
+which is the clearest sign the *label*, not the method, was at fault. Both are
+worth reporting — intent is the clinically meaningful target.
+
+**Memory, not FLOPs, sets the architecture.** Backprop stores every
+intermediate, and a 2-hop graph conv holds `x`, `A@x`, `A²@x` plus projections —
+~2.8 GB per block, ~42 GB over the net, an instant OOM on 12 GB. Gradient
+checkpointing is not optional here. Batch 16 needs 13.8 GB, which does *not*
+OOM: it silently spills to shared host memory and collapses to 35 s/step, a 20×
+slowdown that looks like a hang.
+
+**The prior learns realism long before it learns focality — and focality is what
+matters.** This is the main Phase 1 finding. At 1.86 M parameters the prior
+reproduces the spectra (log-spectral distance 0.10 decades), the topography
+(inter-channel correlation 0.935), the per-parcel amplitude (std 3.15 vs 2.77
+nA·m) and even the per-window peak (34.4 vs 34.4 nA·m) — while generating
+sources that are *far too diffuse*:
+
+| | max/median parcel power | parcels holding 50% of power |
+|---|---|---|
+| NMM (real) | 41.0 | 44 / 448 |
+| prior (generated) | 6.3 | 126 / 448 |
+
+Every scalp-space metric passes because both a focal and a diffuse source go
+through the same `L` and yield plausible-looking topographies. But a prior that
+cannot express a focal patch cannot let the posterior find one, and DPS
+localizes at chance (AUC ~0.5 at every `zeta` from 0.001 to 1) even though its
+guidance is demonstrably working — the relative data residual falls to 0.344,
+the noise floor at these SNRs. **DPS fits the data and still fails to localize**,
+which is exactly what 385 null dimensions plus a diffuse prior predicts.
+
+**It is not a capacity problem.** The obvious diagnosis — 1.86 M parameters is
+small for a 448×500 field — is wrong, and testable in one step. Hand the
+denoiser a *real* focal source plus noise and it reconstructs the focality
+essentially exactly:
+
+| input | max/median power | rel. error |
+|---|---|---|
+| real source (target) | 40.2 | — |
+| `denoise(s + noise)`, σ=0.05 | 40.4 | 0.001 |
+| `denoise(s + noise)`, σ=0.50 | 41.4 | 0.013 |
+| `denoise(s + noise)`, σ=1.00 | 42.6 | 0.029 |
+
+The network represents focal structure fine. It can *preserve* focality when the
+noisy input still contains it; what it does not do is **create** it when
+sampling from pure noise, where the trajectory must break symmetry and choose
+*where* the source goes. That distinction — preserve vs. create — is where the
+Phase 1 risk actually lives.
+
+So the suspect list is the sampling trajectory and the objective's balance
+across noise levels — *not* model size, and not the operator plumbing. One
+hypothesis worth testing directly: the EDM training distribution (σ ~
+lognormal(−1.2, 1.2)) puts under 0.2% of its mass above σ=10 while sampling
+*starts* at σ=80. That is standard EDM practice and works for images, but images
+have nothing like a 6-of-448 sparse support to localize.
+
+**Validation loss cannot referee this, and a seeded validation is why we know.**
+`edm_loss` draws its noise levels from a log-normal, so an unseeded 128-sample
+validation is far noisier than it looks. Holding the *model fixed* and varying
+only the loss-draw seed gives spread 0.034 on `val_loss` and **0.186** on
+`val_loss_sigma_hi` — larger than the 0.031 / 0.052 spreads seen *across
+training*. An earlier version of this note read a "monotonic degradation at high
+σ" off four unseeded points; it was noise, and the claim is withdrawn. What
+survives is only that total validation loss is flat near 0.14 from step 1000 on.
+`evaluate` now seeds its draws so successive validations score identical sigmas
+and the curve compares models rather than random draws.
+
+One further point: `evaluation.realism.focality` belongs in any source-prior
+evaluation. Scalp-space metrics are structurally blind to this, and the
+focality gap is measured on generated samples directly — it does not depend on
+the validation curve at all.
+
+## Status
+
+Phase 1 is a **de-risking exercise**, and its claims are correspondingly narrow:
+
+- "Realistic" here means *distributionally close to held-out NMM simulation*,
+  not to real clinical EEG. The prior has only ever seen the simulator's
+  manifold. Value over the simulator is a Phase 3/4 question, not one this
+  phase can answer.
+- The connectome is a **geometric surrogate**, not tractography. Swapping in a
+  real connectome touches only `simulate/connectome.py`.
+- The head-model mismatch test is real but mild: it is dominated by a gain
+  change (27% relative Frobenius, but per-parcel topography cosine still
+  0.992), which is what skull-conductivity error actually does. A stronger test
+  would use a different subject's anatomy entirely.
+- The "spike" regime produces ~4 Hz **rhythmic spike-and-wave**, which is real
+  absence/focal morphology, not the sparse isolated interictal spike. It is
+  distinguished from the seizure regime by asymmetry (|skew| 0.37 vs 0.14)
+  rather than kurtosis.
+- sLORETA is a **strong** baseline here (median peak error 0.0mm, AUC 0.896 vs
+  the oracle's 0.999). DPS is unlikely to beat it on median peak error; the
+  places to look are the p90 tail, spatial dispersion, and the thing a linear
+  inverse structurally cannot offer — a calibrated posterior over `p(s|x)` when
+  385 of 448 source dimensions are unconstrained by the data.
+
+### What Phase 1 has and hasn't shown
+
+**Shown.** The loop closes and every piece is verified end-to-end: a fixed
+lead field, an NMM corpus with ground truth, a trained source prior, generation
+through `L`, DPS inversion through the same `L`, and calibrated metrics (oracle
+scores ~0mm/AUC 0.999, chance scores 0.500). Generated scalp EEG is
+distributionally close to held-out simulation on every scalp-space measure.
+
+**Not shown.** Useful source recovery. DPS currently localizes at chance
+because the prior is too diffuse (above). This is the honest Phase 1 verdict,
+and it is what the phase was for: the risk is now *located* — in prior capacity
+and the training objective, not in the operator-in-the-loop idea, whose
+plumbing is confirmed working by the residual dropping to the noise floor.
+
+**The next thing to try**, in order — note that scaling the model is *not* first,
+because the denoiser already reproduces focality at 1.86 M params:
+
+1. Attack the sampling trajectory, since that is where spatial support gets
+   decided. Concretely: log `focality` *along* the trajectory to find the σ at
+   which the sampler commits to a diffuse mode; raise `p_mean` so training
+   covers the σ range sampling starts from; lower `sigma_max` toward the data's
+   real scale. Measure with the seeded validation — and expect to need many
+   more than 128 samples to resolve the high-σ band.
+2. Reweight the objective toward high-amplitude parcels — the MSE is dominated
+   by the ~442 background parcels, so the ~6 focal ones barely reach the
+   gradient — or diffuse in a latent space, as the note anticipates.
+3. Only then re-sweep `zeta` and re-run the comparison against sLORETA. Tuning
+   guidance against a prior that cannot express the target is wasted effort.
