@@ -160,6 +160,96 @@ def evaluate_localization(
     }
 
 
+def location_accuracy(
+    s_gen: np.ndarray,
+    target_mask: np.ndarray,
+    geodesic_mm: np.ndarray,
+    top_k: int = 5,
+) -> dict:
+    """Did a *conditioned* generation put its activity where it was told?
+
+    This is what separates outcome B ("focal, but not at `c`") from outcome A
+    ("focal, at `c`") in the location-conditioning diagnostic. Focality alone
+    cannot: a model that generates a crisp patch in the wrong place scores
+    identically to one that generates it in the right place, and those two
+    results mean opposite things -- the first says the conditioning signal is
+    being ignored (fixable in the encoding), the second says the whole
+    selection story holds.
+
+    Distances are geodesic along the cortical graph, matching how the condition
+    was built. `target_mask` is the set of parcels the sample was conditioned
+    on, so a "hit" means the peak landed inside the intended patch, not merely
+    on its centroid -- the patch is the generator, and any parcel of it is a
+    correct answer.
+
+    Cross-hemisphere misses need care. The hemispheres are disconnected
+    components of the cortical graph, so their geodesic distance is `inf`, and
+    an `inf` propagates into the percentiles as `nan` (percentile interpolates,
+    and `inf - inf` is undefined) -- silently destroying the summary rather than
+    reporting a bad result. They are clipped to the graph's finite diameter
+    instead: a peak in the wrong hemisphere is scored as the worst possible
+    on-sheet miss, which is the honest reading, and never dropped, which would
+    flatter the metric by discarding its largest errors. The rate is reported
+    separately so the clipping stays visible.
+    """
+    power = parcel_power(s_gen)
+    peak = np.argmax(power, axis=-1)
+    n = len(peak)
+    finite = geodesic_mm[np.isfinite(geodesic_mm)]
+    diameter = float(finite.max()) if finite.size else 0.0
+    unreachable = np.zeros(n, dtype=bool)
+    hit1 = np.zeros(n, dtype=bool)
+    hit_k = np.zeros(n, dtype=bool)
+    dist = np.full(n, np.nan)
+    prec_k = np.full(n, np.nan)
+
+    for i in range(n):
+        tgt = np.flatnonzero(target_mask[i])
+        if len(tgt) == 0:
+            continue
+        d_to_target = geodesic_mm[:, tgt].min(axis=1)  # (P,) per-parcel distance
+        hit1[i] = bool(target_mask[i][peak[i]])
+        unreachable[i] = not np.isfinite(d_to_target[peak[i]])
+        dist[i] = min(d_to_target[peak[i]], diameter)
+        # hit@k: the peak is among the k parcels closest to the target set
+        # (the set itself counts). A rank-based tolerance rather than a fixed
+        # radius, so it does not silently change meaning with patch size.
+        near = np.argsort(d_to_target, kind="stable")[: len(tgt) + top_k]
+        hit_k[i] = peak[i] in near
+        top = np.argsort(power[i], kind="stable")[::-1][:top_k]
+        prec_k[i] = float(target_mask[i][top].mean())
+
+    return {
+        "hit_at_1": float(hit1.mean()),
+        f"hit_at_{top_k}": float(hit_k.mean()),
+        "peak_geodesic_mm_median": float(np.nanmedian(dist)),
+        "peak_geodesic_mm_p90": float(np.nanpercentile(dist, 90)),
+        f"top{top_k}_precision": float(np.nanmean(prec_k)),
+        # Peaks that landed in the other hemisphere, i.e. clipped above.
+        "unreachable_rate": float(unreachable.mean()),
+        "geodesic_diameter_mm": diameter,
+        "n": int(n),
+    }
+
+
+def location_accuracy_chance(
+    target_mask: np.ndarray,
+    geodesic_mm: np.ndarray,
+    top_k: int = 5,
+    seed: int = 0,
+) -> dict:
+    """`location_accuracy` for a random source estimate.
+
+    Indispensable here: with 448 parcels and a ~7-parcel patch, chance hit@1 is
+    about 1.5%, but chance *distance* is nowhere near the cortex's diameter --
+    a random parcel is typically a few centimetres from any given patch, so the
+    distance metric has a much stronger floor than intuition suggests.
+    """
+    rng = np.random.default_rng(seed)
+    fake = rng.standard_normal((len(target_mask), geodesic_mm.shape[0], 8))
+    return location_accuracy(fake, target_mask, geodesic_mm, top_k)
+
+
 def chance_level(active_mask: np.ndarray, fwd: ForwardOperator, seed: int = 0) -> dict:
     """Metrics for a random source estimate.
 

@@ -249,6 +249,39 @@ class ModelConfig:
 
 
 @dataclass
+class ConditionConfig:
+    """Location conditioning for the diagnostic run (see `biodiff.conditioning`).
+
+    Off by default: the Phase 1 prior is unconditional, and this must stay a
+    strictly opt-in addition so the baseline architecture is unchanged when it
+    is not requested.
+    """
+
+    # "none" or "location". Anything else is rejected at model build time.
+    kind: str = "none"
+    # "soft_field" (geodesic Gaussian bump) or "binary" (hard active mask).
+    encoding: str = "soft_field"
+    # Width of the geodesic bump, mm. Parcels tile at ~10mm, and a patch is a
+    # seed grown 0-1 hops (~7 parcels, ~30mm across), so 12mm makes the field
+    # decay over roughly the scale of one patch: informative about location
+    # without being a pixel-exact copy of the mask. This is a knob -- if the
+    # result is ambiguous between "conditioning under-used" and "still diffuse",
+    # sweep it before drawing a conclusion.
+    sigma_geo_mm: float = 12.0
+    # Probability of dropping the condition during training, which makes the
+    # *same weights* serve as their own unconditional baseline (removing the
+    # confound of comparing against a separately-trained prior) and makes the
+    # model classifier-free-guidance-ready.
+    dropout: float = 0.15
+    # Width of the per-parcel conditioning embedding fed to each block's FiLM.
+    embed_dim: int = 32
+    # Draw the condition from parcels that actually emit, not merely intended
+    # ones. See `conditioning.effective_active_mask_torch`.
+    use_effective_mask: bool = True
+    ignition_factor: float = 3.0
+
+
+@dataclass
 class DiffusionConfig:
     """EDM-style (Karras et al.) diffusion in source space."""
 
@@ -331,6 +364,7 @@ class Config:
     connectome: ConnectomeConfig = field(default_factory=ConnectomeConfig)
     simulate: SimulateConfig = field(default_factory=SimulateConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
+    condition: ConditionConfig = field(default_factory=ConditionConfig)
     diffusion: DiffusionConfig = field(default_factory=DiffusionConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     dps: DPSConfig = field(default_factory=DPSConfig)

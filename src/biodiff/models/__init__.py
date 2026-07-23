@@ -5,6 +5,7 @@ from biodiff.models.diffusion import (
     Normalizer,
     edm_loss,
     edm_sample,
+    guided_denoise,
     karras_sigmas,
     sample_sigma,
 )
@@ -15,6 +16,7 @@ __all__ = [
     "Normalizer",
     "edm_loss",
     "edm_sample",
+    "guided_denoise",
     "karras_sigmas",
     "sample_sigma",
     "ScoreNet",

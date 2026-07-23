@@ -235,17 +235,113 @@ the residual), and it is not model capacity (the denoiser reconstructs real
 focal sources at rel_err 0.001). It is that the sampling trajectory does not
 create focal structure from noise.
 
-**The next thing to try**, in order — note that scaling the model is *not* first,
-because the denoiser already reproduces focality at 1.86 M params:
+**The next thing to try** — superseded by the Phase 1b diagnostic below, which
+answered the question these steps were guessing at. Kept for the record: the
+ranking below was wrong in its second item, and the trajectory measurement in
+item 1 is what produced the correction.
 
 1. Attack the sampling trajectory, since that is where spatial support gets
    decided. Concretely: log `focality` *along* the trajectory to find the σ at
    which the sampler commits to a diffuse mode; raise `p_mean` so training
    covers the σ range sampling starts from; lower `sigma_max` toward the data's
-   real scale. Measure with the seeded validation — and expect to need many
-   more than 128 samples to resolve the high-σ band.
-2. Reweight the objective toward high-amplitude parcels — the MSE is dominated
-   by the ~442 background parcels, so the ~6 focal ones barely reach the
-   gradient — or diffuse in a latent space, as the note anticipates.
+   real scale.
+2. ~~Reweight the objective toward high-amplitude parcels~~ — see Phase 1b: given
+   the location, the patch already reaches 83% of real peak power, so it is not
+   under-generated and this is not the binding constraint.
 3. Only then re-sweep `zeta` and re-run the comparison against sLORETA. Tuning
    guidance against a prior that cannot express the target is wasted effort.
+
+---
+
+## Phase 1b — the location-conditioning diagnostic
+
+    uv run python scripts/02_train.py  --config configs/phase1_loccond.yaml
+    uv run python scripts/03b_loccond_eval.py --config configs/phase1_loccond.yaml \
+        --n 256 --cfg-n 64 --amp
+
+**Question.** Is the diffuse-prior failure a *location-selection* problem (the
+sampler has no reason to prefer any one location and hedges across all of them)
+or a *representation* problem (it cannot build a focal source at all)?
+
+**Method.** Identical to the unconditional prior in every respect — architecture,
+dataset, EDM schedule, 6000 steps, batch 8, seed — except the score net also
+receives a location condition `c`: a geodesic Gaussian bump (σ_geo 12 mm) over
+the parcels that actually ignited, injected both as a stem input plane and as
+per-parcel FiLM in all 17 blocks. Conditioning dropout of 0.15 makes the *same
+weights* serve as their own unconditional baseline, which removes the
+"different run" confound, and makes the model CFG-ready.
+
+Cost matched the baseline: 1.95 M params (vs 1.86 M), 1.64 s/step, 7.07 GB peak.
+
+### Result: outcome A (`runs/phase1_loccond/loccond_report.json`)
+
+Focality of generated sources, n=256 (guidance arms n=64); real target 41.9:
+
+| arm | max/median | parcels@50% | hit@1 | log-spec dist | MMD (null) |
+|---|---|---|---|---|---|
+| unconditional | 5.73 | 125 | — | 0.248 | 0.093 (−0.000) |
+| **conditional w=1** | **27.95** | 77 | **98.8%** | 0.091 | 0.007 (−0.000) |
+| conditional w=2 | 37.81 | 52 | 100% | 0.065 | −0.004 (−0.003) |
+| conditional w=4 | 45.53 | 32 | 98.4% | 0.046 | −0.004 (−0.003) |
+| *real NMM* | *41.89* | *51* | — | — | — |
+
+Told where to put the source, the model puts it there: the peak parcel lands
+**inside the conditioned patch 98.8% of the time** (chance 0.4%), with median
+*and* p90 geodesic error of 0 mm. Focality recovers 61% of the gap at w=1 and
+89% at w=2. So the deficit is location-selection, and the unconditional prior
+can be kept.
+
+**Scalp-space realism cannot referee this.** At w=4 the sources are visibly
+*over*-focal (45.5 / 32 parcels against real 41.9 / 51) while MMD and
+log-spectral distance are the best of any arm. That is the original Phase 1
+finding reasserting itself — a too-focal and a correct source pass through the
+same `L` — and it means over-sharpening must be judged against real *focality*,
+never against MMD. On that basis w=2 is the sweet spot and w=4 overshoots.
+
+### What the trajectory shows (and corrects)
+
+`focality` along the reverse trajectory peaks at σ≈26 and then falls ~3.6×,
+which looks like the sampler losing the source. Logging the ratio's numerator
+and denominator separately shows it is not:
+
+| | peak power (nA·m²) | background median | ratio |
+|---|---|---|---|
+| real NMM | 334 | 7.63 | 43.0 |
+| unconditional, final | **54.8** | 10.38 | 5.3 |
+| conditional, final | **278** | **10.10** | 27.1 |
+
+Peak power on the conditional trajectory rises *monotonically* 32 → 278 and
+never falls; the ratio drops only because background is filled in (0.62 → 10.10)
+at the same time. This splits the failure in two:
+
+* **Unconditional failure = patch amplitude.** Peak reaches 54.8 against real
+  334 — **6× too weak**. Its background is roughly right. Not told where, the
+  model does not build the source at all.
+* **Conditional residual = background excess.** Peak reaches 278, **83% of
+  real**. Background sits at 10.10 against 7.63, **32% too high**. Correcting
+  only the background would give 278/7.63 = 36.4 of the real 43.
+
+This is why the old item 2 above is struck out: loss reweighting toward
+high-amplitude parcels targets a patch that under-generates, and given the
+location the patch does not under-generate. The residual is background
+over-generation, a different and smaller target.
+
+### Caveats
+
+* Outcome A says CFG/schedule *can* restore focality; it does not show DPS
+  clearing sLORETA's AUC 0.928. That is the next measurement, and it is not run
+  here.
+* The unconditional arm (5.73) is weaker than the separately-trained Phase 1
+  prior (7.91) because at 15% dropout it saw the unconditional task a fraction
+  as often. It is the right *control* (shared weights) but is not the same
+  object as the baseline; both are reported.
+* Guidance arms are n=64, so their MMD carries more variance than the n=256 arms.
+* `val_loss` here is not comparable to `runs/phase1/history.json`: `evaluate()`
+  now re-seeds per batch so the conditional and unconditional arms see identical
+  sigmas. The in-run pair (0.1480 vs 0.1492 at step 6000) is comparable; the
+  cross-run numbers are not.
+* The conditional/unconditional val-loss gap (~1%) is **not** good evidence
+  either way. Active parcels are 1.6% of parcels but carry 26% of the power, and
+  knowing *where* a patch is does not predict its waveform — so the achievable
+  gap is not bounded tightly enough to read. Focality on generated samples is
+  the load-bearing measurement, which is why it is primary.

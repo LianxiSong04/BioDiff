@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from biodiff.conditioning import batch_condition, build_conditioner
 from biodiff.config import Config
 from biodiff.data import compute_scale, infinite, make_loader
 from biodiff.forward.leadfield import ForwardOperator
@@ -63,7 +64,13 @@ def _lr_at(step: int, cfg: Config) -> float:
 
 
 @torch.no_grad()
-def evaluate(denoiser: EDMDenoiser, loader, cfg: Config, max_batches: int = 16) -> dict:
+def evaluate(
+    denoiser: EDMDenoiser,
+    loader,
+    cfg: Config,
+    max_batches: int = 16,
+    conditioner=None,
+) -> dict:
     """Validation loss, reported both overall and split by noise level.
 
     The per-band split is the useful part: a model can look fine on average
@@ -79,19 +86,38 @@ def evaluate(denoiser: EDMDenoiser, loader, cfg: Config, max_batches: int = 16) 
     """
     denoiser.eval()
     device = cfg.train.device
-    gen = torch.Generator(device=device)
-    gen.manual_seed(cfg.seed)  # same sigmas and noise at every validation
+    gen = torch.Generator(device=device)  # re-seeded per batch below
 
     losses: list[np.ndarray] = []
     sigmas: list[np.ndarray] = []
+    losses_uncond: list[np.ndarray] = []
     for i, batch in enumerate(loader):
         if i >= max_batches:
             break
         s = batch["s"].to(device, non_blocking=True)
+        # No conditioning dropout at validation: the two arms are scored
+        # separately and deliberately, so each number means one thing.
+        cond, _ = batch_condition(batch, conditioner, cfg, s, dropout=0.0)
+        gen.manual_seed(cfg.seed + i)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cfg.train.amp):
-            per, sig = edm_loss(denoiser, s, cfg.diffusion, generator=gen)
+            per, sig = edm_loss(denoiser, s, cfg.diffusion, generator=gen, cond=cond)
         losses.append(per.float().cpu().numpy())
         sigmas.append(sig.float().cpu().numpy())
+        if cond is not None:
+            # The unconditional arm of the *same weights*. Reported because it
+            # is the number that compares directly against the unconditional
+            # baseline run -- the conditional loss is a different, easier task,
+            # and comparing that to the baseline would flatter this model.
+            #
+            # Re-seeded identically, so both arms see the same sigmas and the
+            # same noise on the same windows. The difference between them is
+            # then attributable to the condition and nothing else; drawing fresh
+            # noise would fold the log-normal sigma spread (larger than the
+            # effect being measured) into the comparison.
+            gen.manual_seed(cfg.seed + i)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cfg.train.amp):
+                per_u, _ = edm_loss(denoiser, s, cfg.diffusion, generator=gen, cond=None)
+            losses_uncond.append(per_u.float().cpu().numpy())
     denoiser.train()
 
     loss = np.concatenate(losses)
@@ -101,6 +127,8 @@ def evaluate(denoiser: EDMDenoiser, loader, cfg: Config, max_batches: int = 16) 
         m = (sigma >= lo) & (sigma < hi)
         if m.any():
             out[f"val_loss_sigma_{name}"] = float(loss[m].mean())
+    if losses_uncond:
+        out["val_loss_uncond"] = float(np.concatenate(losses_uncond).mean())
     return out
 
 
@@ -131,7 +159,8 @@ def train(cfg: Config, fwd: ForwardOperator) -> Path:
         num_workers=0, drop_last=False,
     )
 
-    net = ScoreNet(cfg.model, fwd.adjacency).to(device)
+    conditioner = build_conditioner(cfg, fwd, device=device)
+    net = ScoreNet(cfg.model, fwd.adjacency, cfg.condition).to(device)
     denoiser = EDMDenoiser(net, cfg.diffusion).to(device)
     ema = EMA(denoiser, cfg.train.ema_decay)
     opt = torch.optim.AdamW(
@@ -143,6 +172,12 @@ def train(cfg: Config, fwd: ForwardOperator) -> Path:
         net.num_params() / 1e6, cfg.train.batch_size, cfg.train.max_steps,
         normalizer.scale, fwd.n_parcels, int(cfg.simulate.window_sec * cfg.simulate.fs),
     )
+    if conditioner is not None:
+        log.info(
+            "conditioning: %s/%s sigma_geo=%.1fmm dropout=%.2f effective_mask=%s",
+            cfg.condition.kind, cfg.condition.encoding, cfg.condition.sigma_geo_mm,
+            cfg.condition.dropout, cfg.condition.use_effective_mask,
+        )
 
     def save_ckpt(step: int, name: str) -> None:
         torch.save(
@@ -166,9 +201,11 @@ def train(cfg: Config, fwd: ForwardOperator) -> Path:
         for g in opt.param_groups:
             g["lr"] = _lr_at(step, cfg)
 
-        s = next(it)["s"].to(device, non_blocking=True)
+        batch = next(it)
+        s = batch["s"].to(device, non_blocking=True)
+        cond, cond_valid = batch_condition(batch, conditioner, cfg, s)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cfg.train.amp):
-            per, _ = edm_loss(denoiser, s, cfg.diffusion)
+            per, _ = edm_loss(denoiser, s, cfg.diffusion, cond=cond, cond_valid=cond_valid)
             loss = per.mean()
 
         opt.zero_grad(set_to_none=True)
@@ -196,7 +233,7 @@ def train(cfg: Config, fwd: ForwardOperator) -> Path:
             history.append(rec)
 
         if (step + 1) % cfg.train.val_every == 0:
-            m = evaluate(ema.shadow, val_loader, cfg)
+            m = evaluate(ema.shadow, val_loader, cfg, conditioner=conditioner)
             log.info("step %6d %s", step + 1, {k: round(v, 4) for k, v in m.items()})
             history.append({"step": step + 1, **m})
             with open(run_dir / "history.json", "w") as f:
@@ -224,7 +261,10 @@ def load_checkpoint(
 
     ck = torch.load(path, map_location=device, weights_only=False)
     cfg = _from_dict(Config, ck["config"])
-    net = ScoreNet(cfg.model, fwd.adjacency).to(device)
+    # `cfg.condition` defaults to kind="none" when absent, so checkpoints
+    # written before conditioning existed still rebuild the exact architecture
+    # they were trained with.
+    net = ScoreNet(cfg.model, fwd.adjacency, cfg.condition).to(device)
     denoiser = EDMDenoiser(net, cfg.diffusion).to(device)
     denoiser.load_state_dict(ck["ema" if use_ema else "model"])
     denoiser.eval()

@@ -27,7 +27,7 @@ import torch.nn.functional as F
 from scipy import sparse
 from torch.utils.checkpoint import checkpoint
 
-from biodiff.config import ModelConfig
+from biodiff.config import ConditionConfig, ModelConfig
 
 
 def normalized_adjacency(adj: sparse.csr_matrix) -> torch.Tensor:
@@ -102,9 +102,21 @@ class GraphConv(nn.Module):
 
 
 class STBlock(nn.Module):
-    """Residual spatio-temporal block: temporal conv -> graph conv, FiLM-conditioned."""
+    """Residual spatio-temporal block: temporal conv -> graph conv, FiLM-conditioned.
 
-    def __init__(self, in_ch: int, out_ch: int, emb_dim: int, cfg: ModelConfig) -> None:
+    Carries two FiLM modulations that differ in what they vary over:
+
+    * **noise level** -- one scale/shift per channel, shared across all parcels
+      and times, since sigma is a single scalar for the window.
+    * **location** (optional) -- one scale/shift per channel *and parcel*, static
+      over time. Location is by definition a spatial signal, so collapsing it to
+      a per-channel scalar the way the noise embedding does would discard the
+      only thing it says.
+    """
+
+    def __init__(
+        self, in_ch: int, out_ch: int, emb_dim: int, cfg: ModelConfig, cond_dim: int = 0
+    ) -> None:
         super().__init__()
         k = cfg.temporal_kernel
         self.norm1 = nn.GroupNorm(min(8, in_ch), in_ch)
@@ -123,9 +135,30 @@ class STBlock(nn.Module):
         nn.init.zeros_(self.graph.projs[0].weight)
         nn.init.zeros_(self.graph.projs[0].bias)
 
-    def forward(self, x: torch.Tensor, emb: torch.Tensor, A_hat: torch.Tensor) -> torch.Tensor:
+        # Per-parcel conditioning FiLM. Zero-init as well, so a conditional model
+        # begins training as an exact copy of the unconditional architecture and
+        # has to *earn* any use of the location signal -- which keeps the
+        # comparison honest if it turns out to ignore it.
+        self.cond_proj = None
+        if cond_dim > 0:
+            self.cond_proj = nn.Conv2d(cond_dim, out_ch * 2, kernel_size=1)
+            nn.init.zeros_(self.cond_proj.weight)
+            nn.init.zeros_(self.cond_proj.bias)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        emb: torch.Tensor,
+        A_hat: torch.Tensor,
+        cemb: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         h = self.conv1(F.silu(self.norm1(x)))
         scale, shift = self.emb_proj(emb)[:, :, None, None].chunk(2, dim=1)
+        if self.cond_proj is not None and cemb is not None:
+            # cemb: (B, cond_dim, P, 1) -> (B, 2*out_ch, P, 1); broadcasts over time.
+            c_scale, c_shift = self.cond_proj(cemb).chunk(2, dim=1)
+            scale = scale + c_scale
+            shift = shift + c_shift
         h = self.norm2(h) * (1 + scale) + shift
         h = self.graph(self.dropout(F.silu(h)), A_hat)
         return h + self.skip(x)
@@ -138,17 +171,55 @@ class ScoreNet(nn.Module):
     internal.
     """
 
-    def __init__(self, cfg: ModelConfig, adjacency: sparse.csr_matrix) -> None:
+    def __init__(
+        self,
+        cfg: ModelConfig,
+        adjacency: sparse.csr_matrix,
+        cond_cfg: ConditionConfig | None = None,
+    ) -> None:
         super().__init__()
         self.cfg = cfg
         self.register_buffer("A_hat", normalized_adjacency(adjacency))
         self.n_parcels = self.A_hat.shape[0]
 
+        kind = (cond_cfg.kind if cond_cfg is not None else "none").lower()
+        if kind not in ("none", "location"):
+            raise ValueError(f"unknown condition kind {kind!r}; expected 'none' or 'location'")
+        self.conditional = kind == "location"
+        cond_dim = cond_cfg.embed_dim if self.conditional else 0
+
         emb_dim = cfg.noise_embed_dim
         self.embed = NoiseEmbedding(emb_dim)
         chans = [cfg.base_channels * m for m in cfg.ch_mult]
 
-        self.stem = nn.Conv2d(1, chans[0], kernel_size=1)
+        # Two conditioning planes, not one: the location field itself and a
+        # validity flag. When the condition is dropped both go to zero, which is
+        # distinguishable from "conditioned on a location far from this parcel"
+        # (field 0, flag 1). Without the flag those two cases are identical
+        # inputs with different correct answers, and the model would have to
+        # treat every unconditional sample as a claim that nothing is active
+        # anywhere.
+        self.cond_encoder = (
+            nn.Sequential(
+                nn.Conv2d(2, cond_dim, kernel_size=1),
+                nn.SiLU(),
+                nn.Conv2d(cond_dim, cond_dim, kernel_size=1),
+            )
+            if self.conditional
+            else None
+        )
+
+        self.stem = nn.Conv2d(3 if self.conditional else 1, chans[0], kernel_size=1)
+        if self.conditional:
+            # Zero the stem's *conditioning* input channels, matching the
+            # zero-init on each block's cond FiLM. Without this the model is not
+            # unconditional at initialization -- the FiLM path is silenced but
+            # the input-plane path is live from step 0, so a fresh conditional
+            # net already responds to location. That would undercut the
+            # diagnostic's central comparison: the conditional and unconditional
+            # arms are supposed to differ only by what the model *learned* to do
+            # with `c`, not by an architectural head start.
+            nn.init.zeros_(self.stem.weight[:, 1:])
 
         # --- encoder ---
         self.down_blocks = nn.ModuleList()
@@ -158,7 +229,7 @@ class ScoreNet(nn.Module):
         for lvl, c in enumerate(chans):
             blocks = nn.ModuleList()
             for _ in range(cfg.blocks_per_level):
-                blocks.append(STBlock(ch, c, emb_dim, cfg))
+                blocks.append(STBlock(ch, c, emb_dim, cfg, cond_dim))
                 ch = c
                 skip_chans.append(ch)
             self.down_blocks.append(blocks)
@@ -169,8 +240,8 @@ class ScoreNet(nn.Module):
                 skip_chans.append(ch)
 
         # --- middle ---
-        self.mid1 = STBlock(ch, ch, emb_dim, cfg)
-        self.mid2 = STBlock(ch, ch, emb_dim, cfg)
+        self.mid1 = STBlock(ch, ch, emb_dim, cfg, cond_dim)
+        self.mid2 = STBlock(ch, ch, emb_dim, cfg, cond_dim)
 
         # --- decoder ---
         self.up_blocks = nn.ModuleList()
@@ -178,7 +249,7 @@ class ScoreNet(nn.Module):
         for lvl, c in reversed(list(enumerate(chans))):
             blocks = nn.ModuleList()
             for _ in range(cfg.blocks_per_level + 1):
-                blocks.append(STBlock(ch + skip_chans.pop(), c, emb_dim, cfg))
+                blocks.append(STBlock(ch + skip_chans.pop(), c, emb_dim, cfg, cond_dim))
                 ch = c
             self.up_blocks.append(blocks)
             if lvl > 0:
@@ -191,7 +262,14 @@ class ScoreNet(nn.Module):
         nn.init.zeros_(self.out_conv.weight)
         nn.init.zeros_(self.out_conv.bias)
 
-    def _run(self, blk: STBlock, h: torch.Tensor, emb: torch.Tensor, A: torch.Tensor):
+    def _run(
+        self,
+        blk: STBlock,
+        h: torch.Tensor,
+        emb: torch.Tensor,
+        A: torch.Tensor,
+        cemb: torch.Tensor | None = None,
+    ):
         """Apply a block, optionally recomputing its internals in backward.
 
         Keyed on `is_grad_enabled` alone, deliberately *not* on `self.training`.
@@ -202,31 +280,78 @@ class ScoreNet(nn.Module):
         False and no recompute is paid for.
         """
         if self.cfg.grad_checkpoint and torch.is_grad_enabled():
-            return checkpoint(blk, h, emb, A, use_reentrant=False)
-        return blk(h, emb, A)
+            return checkpoint(blk, h, emb, A, cemb, use_reentrant=False)
+        return blk(h, emb, A, cemb)
 
-    def forward(self, x: torch.Tensor, log_sigma: torch.Tensor) -> torch.Tensor:
-        """x: (B, P, T) -> (B, P, T)."""
+    def _cond_planes(
+        self,
+        x: torch.Tensor,
+        cond: torch.Tensor | None,
+        cond_valid: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """(B, 2, P, 1): the location field and its validity flag.
+
+        `cond=None` means the whole batch is unconditional; `cond_valid` drops
+        individual samples, which is what training-time conditioning dropout
+        needs (a per-batch switch would correlate the drop with everything else
+        in the batch).
+        """
+        B, P = x.shape[0], x.shape[1]
+        if cond is None:
+            return x.new_zeros(B, 2, P, 1)
+        if cond.shape != (B, P):
+            raise ValueError(f"cond must be (B, {P}), got {tuple(cond.shape)}")
+        field = cond.to(x.dtype)
+        flag = (
+            x.new_ones(B)
+            if cond_valid is None
+            else cond_valid.to(x.dtype).to(x.device).reshape(B)
+        )
+        field = field * flag[:, None]
+        return torch.stack([field, flag[:, None].expand(B, P)], dim=1)[..., None]
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        log_sigma: torch.Tensor,
+        cond: torch.Tensor | None = None,
+        cond_valid: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """x: (B, P, T), cond: (B, P) or None -> (B, P, T)."""
         if x.shape[1] != self.n_parcels:
             raise ValueError(f"expected {self.n_parcels} parcels, got {x.shape[1]}")
+        if cond is not None and not self.conditional:
+            raise ValueError("model was built unconditional but a `cond` was passed")
         emb = self.embed(log_sigma)
         A = self.A_hat
 
-        h = self.stem(x[:, None])  # (B, C, P, T)
+        cemb = None
+        if self.conditional:
+            planes = self._cond_planes(x, cond, cond_valid)  # (B, 2, P, 1)
+            cemb = self.cond_encoder(planes)  # (B, cond_dim, P, 1)
+            # Also hand it to the stem alongside the signal. The FiLM path
+            # modulates existing features; this one lets location enter as a
+            # feature in its own right, which is the cheaper of the two routes
+            # for the network to find early in training.
+            x_in = torch.cat([x[:, None], planes.expand(-1, -1, -1, x.shape[-1])], dim=1)
+        else:
+            x_in = x[:, None]
+
+        h = self.stem(x_in)  # (B, C, P, T)
         skips = [h]
         for lvl, blocks in enumerate(self.down_blocks):
             for blk in blocks:
-                h = self._run(blk, h, emb, A)
+                h = self._run(blk, h, emb, A, cemb)
                 skips.append(h)
             if lvl < len(self.downsamples):
                 h = self.downsamples[lvl](h)
                 skips.append(h)
 
-        h = self._run(self.mid2, self._run(self.mid1, h, emb, A), emb, A)
+        h = self._run(self.mid2, self._run(self.mid1, h, emb, A, cemb), emb, A, cemb)
 
         for i, blocks in enumerate(self.up_blocks):
             for blk in blocks:
-                h = self._run(blk, torch.cat([h, skips.pop()], dim=1), emb, A)
+                h = self._run(blk, torch.cat([h, skips.pop()], dim=1), emb, A, cemb)
             if i < len(self.upsamples):
                 h = self.upsamples[i](h)
 
