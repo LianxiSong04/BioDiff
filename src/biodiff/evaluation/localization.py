@@ -140,15 +140,31 @@ def spatial_dispersion(
     return out
 
 
-def evaluate_localization(
+def localization_per_window(
     s_est: np.ndarray,
     active_mask: np.ndarray,
     fwd: ForwardOperator,
-) -> dict:
-    """All source-recovery metrics for a batch of estimates."""
-    ple = peak_localization_error(s_est, active_mask, fwd)
-    auc = detection_auc(s_est, active_mask)
-    disp = spatial_dispersion(s_est, active_mask, fwd)
+) -> dict[str, np.ndarray]:
+    """The per-window arrays behind `evaluate_localization`.
+
+    Exposed separately because the summary statistics hide the very thing the
+    imaging plan flagged as the weak point: with only ~15 emitting windows, a
+    bare median has no error bar, and two solvers can differ by a number that is
+    inside the noise. `bootstrap_localization` resamples these arrays to attach a
+    CI to every metric; keeping the raw per-window values also lets a caller pair
+    windows across solvers (they see identical sources) rather than compare
+    unpaired summaries.
+    """
+    return {
+        "peak_error_mm": peak_localization_error(s_est, active_mask, fwd),
+        "detection_auc": detection_auc(s_est, active_mask),
+        "spatial_dispersion_mm": spatial_dispersion(s_est, active_mask, fwd),
+    }
+
+
+def _summarize_localization(per: dict[str, np.ndarray]) -> dict:
+    """Collapse per-window arrays to the reported point statistics."""
+    ple, auc, disp = per["peak_error_mm"], per["detection_auc"], per["spatial_dispersion_mm"]
     return {
         "peak_error_mm_median": float(np.nanmedian(ple)),
         "peak_error_mm_mean": float(np.nanmean(ple)),
@@ -158,6 +174,62 @@ def evaluate_localization(
         "spatial_dispersion_mm": float(np.nanmedian(disp)),
         "n": int(len(ple)),
     }
+
+
+def evaluate_localization(
+    s_est: np.ndarray,
+    active_mask: np.ndarray,
+    fwd: ForwardOperator,
+) -> dict:
+    """All source-recovery metrics for a batch of estimates."""
+    return _summarize_localization(localization_per_window(s_est, active_mask, fwd))
+
+
+def bootstrap_localization(
+    s_est: np.ndarray,
+    active_mask: np.ndarray,
+    fwd: ForwardOperator,
+    n_boot: int = 2000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> dict:
+    """Point estimates plus percentile bootstrap CIs, resampling *windows*.
+
+    The resampling unit is the window, because that is the unit of independence
+    here -- each emitting source is drawn independently, but the parcels within a
+    window are not. A CI from resampling parcels would be dishonestly tight.
+
+    Each metric's point value is recomputed on every resample with the *same*
+    reduction it uses in the summary (median for peak/dispersion, mean for AUC
+    and hit-rate), so the interval is around the statistic actually reported, not
+    a proxy. Returns, per metric, `{point, lo, hi}` at the central `1 - alpha`
+    percentile interval.
+    """
+    per = localization_per_window(s_est, active_mask, fwd)
+    ple, auc, disp = per["peak_error_mm"], per["detection_auc"], per["spatial_dispersion_mm"]
+    n = len(ple)
+    rng = np.random.default_rng(seed)
+
+    reducers = {
+        "peak_error_mm_median": (ple, np.nanmedian),
+        "peak_error_mm_p90": (ple, lambda a: np.nanpercentile(a, 90)),
+        "hit_rate_20mm": (ple, lambda a: np.nanmean(a <= 20.0)),
+        "detection_auc_mean": (auc, np.nanmean),
+        "spatial_dispersion_mm": (disp, np.nanmedian),
+    }
+    idx = rng.integers(0, n, size=(n_boot, n))
+    out: dict = {"n": int(n), "n_boot": int(n_boot), "alpha": alpha}
+    lo_q, hi_q = 100 * alpha / 2, 100 * (1 - alpha / 2)
+    for name, (arr, reduce) in reducers.items():
+        point = float(reduce(arr))
+        with np.errstate(all="ignore"):
+            boot = np.array([reduce(arr[i]) for i in idx])
+        out[name] = {
+            "point": point,
+            "lo": float(np.nanpercentile(boot, lo_q)),
+            "hi": float(np.nanpercentile(boot, hi_q)),
+        }
+    return out
 
 
 def location_accuracy(
