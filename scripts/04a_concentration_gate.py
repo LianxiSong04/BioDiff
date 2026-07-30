@@ -93,10 +93,15 @@ def main() -> None:
 
     cfg = load_config(args.config) if args.config else Config()
     device = cfg.train.device
+    # A conditional model (trained with conditioning dropout) is allowed: this
+    # samples its *unconditional* arm (cond=None), which is exactly the prior the
+    # imaging track cares about. For phase2_concentrate that arm and the
+    # generation-facing conditional arm share weights, so one checkpoint answers
+    # both -- the point of the unified retrain.
     if cfg.condition.kind != "none":
-        raise SystemExit(
-            f"config {args.config} is conditional (condition.kind={cfg.condition.kind!r}); "
-            "the concentration gate is about the *unconditional* prior"
+        log.info(
+            "config is conditional (kind=%r); sampling the UNCONDITIONAL arm (cond=None)",
+            cfg.condition.kind,
         )
 
     fwd = load_or_build(cfg.forward, cfg.paths.cache_dir)

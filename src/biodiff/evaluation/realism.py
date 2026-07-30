@@ -108,6 +108,24 @@ def focality(s: np.ndarray) -> dict:
     That gap is why DPS localized at chance: a prior that cannot express a focal
     patch cannot let the posterior find one.
     """
+    per = focality_per_window(s)
+    return {
+        "max_over_median_power": float(np.median(per["max_over_median_power"])),
+        "parcels_holding_half_power": float(np.median(per["parcels_holding_half_power"])),
+        "n_parcels": int(s.shape[1]),
+    }
+
+
+def focality_per_window(s: np.ndarray) -> dict[str, np.ndarray]:
+    """Per-window focality arrays behind `focality`.
+
+    The generation track calibrates the focality *distribution*, not its median
+    (the recurring trap: a generator can hit the median while overlapping real
+    poorly). This returns the raw per-window quantities so a caller can compare
+    whole distributions and read peak against background separately -- `max/median`
+    rising is meaningless if the background collapsed rather than the peak
+    sharpening (the same amplitude confound as the imaging trajectory work).
+    """
     power = (s.astype(np.float64) ** 2).mean(axis=-1)  # (n_win, n_parcels)
     ratio = power.max(axis=1) / np.maximum(np.median(power, axis=1), 1e-30)
     # Parcel count holding half the total power: a direct read of concentration.
@@ -115,9 +133,10 @@ def focality(s: np.ndarray) -> dict:
     cum = np.cumsum(srt, axis=1) / np.maximum(srt.sum(axis=1, keepdims=True), 1e-30)
     n50 = np.array([int(np.searchsorted(c, 0.5)) + 1 for c in cum])
     return {
-        "max_over_median_power": float(np.median(ratio)),
-        "parcels_holding_half_power": float(np.median(n50)),
-        "n_parcels": int(power.shape[1]),
+        "max_over_median_power": ratio,
+        "parcels_holding_half_power": n50.astype(np.float64),
+        "peak_power_nAm2": power.max(axis=1),
+        "median_power_nAm2": np.median(power, axis=1),
     }
 
 
