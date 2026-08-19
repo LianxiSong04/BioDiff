@@ -28,9 +28,14 @@ import argparse
 import dataclasses
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
+
+# Cut allocator fragmentation across the fp32-DPS / bf16-train / bf16-sample
+# phases (must be set before torch initializes CUDA; no-op where unsupported).
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import h5py
 import numpy as np
@@ -43,16 +48,20 @@ import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from biodiff.config import Config, load_config  # noqa: E402
-from biodiff.forward.leadfield import ForwardOperator, load_or_build  # noqa: E402
-from biodiff.inverse.dps import dps_sample  # noqa: E402
+from biodiff.config import load_config  # noqa: E402
+from biodiff.forward.leadfield import load_or_build  # noqa: E402
 from biodiff.inverse.refine import (  # noqa: E402
     as_projector_tensor,
+    build_trainable_denoiser,
+    e_step,
+    free_cuda,
+    m_step,
     range_null_targets,
     row_space_projector,
+    set_requires_grad,
     subspace_rms,
 )
-from biodiff.models import EDMDenoiser, Normalizer, ScoreNet, edm_loss, edm_sample  # noqa: E402
+from biodiff.models import edm_sample  # noqa: E402
 from biodiff.projection import project_to_scalp  # noqa: E402
 
 log = logging.getLogger("p3real")
@@ -66,48 +75,9 @@ LEMON_CHANNELS = [
 ]
 
 
-# --- shared refinement primitives (compact copies of the dry-run's) ----------
-def build_trainable_denoiser(ckpt_path: Path, fwd: ForwardOperator, device: str):
-    from biodiff.config import _from_dict
-    ck = torch.load(ckpt_path, map_location=device, weights_only=False)
-    cfg = _from_dict(Config, ck["config"])
-    net = ScoreNet(cfg.model, fwd.adjacency, cfg.condition).to(device)
-    den = EDMDenoiser(net, cfg.diffusion).to(device)
-    den.load_state_dict(ck["ema"])
-    return den, Normalizer.from_dict(ck["normalizer"]), cfg
-
-
-def _set_requires_grad(m, flag):
-    for p in m.parameters():
-        p.requires_grad_(flag)
-
-
-def e_step(den, fwd, normalizer, x_uV, dps_cfg, diff_cfg, batch, seed):
-    den.eval(); _set_requires_grad(den, False)
-    outs = []
-    for s0 in range(0, x_uV.shape[0], batch):
-        gen = torch.Generator(device=x_uV.device); gen.manual_seed(seed + s0)
-        outs.append(dps_sample(den, fwd, normalizer, x_uV[s0:s0 + batch],
-                               dps_cfg, diff_cfg, generator=gen)["s"])
-    return torch.cat(outs, 0)
-
-
-def m_step(den, normalizer, targets_nAm, diff_cfg, steps, lr, batch, seed):
-    den.train(); _set_requires_grad(den, True)
-    opt = torch.optim.AdamW(den.parameters(), lr=lr, weight_decay=0.0)
-    s_norm = normalizer.forward(targets_nAm.detach())
-    n, device = s_norm.shape[0], s_norm.device
-    gen = torch.Generator(device=device); gen.manual_seed(seed)
-    recent = []
-    for _ in range(steps):
-        idx = torch.randint(0, n, (min(batch, n),), generator=gen, device=device)
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            per, _ = edm_loss(den, s_norm[idx], diff_cfg, cond=None)
-            loss = per.mean()
-        opt.zero_grad(set_to_none=True); loss.backward()
-        torch.nn.utils.clip_grad_norm_(den.parameters(), 1.0); opt.step()
-        recent.append(float(loss.detach()))
-    return float(np.mean(recent[-20:]))
+# Refinement primitives (build_trainable_denoiser / e_step / m_step / free_cuda)
+# now live in biodiff.inverse.refine, shared with the multi-operator run and
+# carrying the cache-management that keeps iteration time flat.
 
 
 # --- realism metrics ---------------------------------------------------------
@@ -138,7 +108,7 @@ def eval_realism(den, fwd, normalizer, diff_cfg, P_obs, ref, n, batch, steps, se
     vs observable source power -- range-null holds dark, naive drifts, no ground
     truth needed.
     """
-    den.eval(); _set_requires_grad(den, False)
+    den.eval(); set_requires_grad(den, False)
     src, scalp = [], []
     for s0 in range(0, n, batch):
         b = min(batch, n - s0)
@@ -158,7 +128,7 @@ def eval_realism(den, fwd, normalizer, diff_cfg, P_obs, ref, n, batch, steps, se
     iu = np.triu_indices(cs.shape[0], k=1)
     topo = float(np.corrcoef(cs[iu], ref["corr"][iu])[0, 1])
     amp = float(np.median(x_sim.std(-1)))
-    return {
+    out = {
         "spectrum_lsd": lsd,
         "amp_uV": amp, "amp_ratio_real_over_sim": ref["amp"] / max(amp, 1e-12),
         "topo_agreement": topo,
@@ -166,6 +136,9 @@ def eval_realism(den, fwd, normalizer, diff_cfg, P_obs, ref, n, batch, steps, se
         "dark_rms": float(subspace_rms(s_all, P_obs, dark=True).mean()),
         "_psd_sim": ps,  # for the overlay plot (stripped before json)
     }
+    del s_all
+    free_cuda()
+    return out
 
 
 def main() -> None:
@@ -262,6 +235,8 @@ def main() -> None:
             s_post = e_step(den, fwd, normalizer, x_refine, dps_cfg, diff_cfg, args.dps_batch, args.seed + 1000 * it)
             targets = s_post if arm == "naive" else range_null_targets(s_post, s_base, P_obs)
             m_loss = m_step(den, normalizer, targets, diff_cfg, args.m_steps, args.m_lr, args.m_batch, args.seed + 7 * it)
+            del s_post, targets
+            free_cuda()
             m = eval_realism(den, fwd, normalizer, diff_cfg, P_obs, ref,
                              args.sample_n, args.sample_batch, args.sample_steps, args.seed + 100, device)
             traj.append({"iter": it, "m_loss": m_loss, **{k: v for k, v in m.items() if not k.startswith("_")}})
