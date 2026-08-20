@@ -81,11 +81,12 @@ class EDMDenoiser(nn.Module):
         sigma: torch.Tensor,
         cond: torch.Tensor | None = None,
         cond_valid: torch.Tensor | None = None,
+        pop: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Estimate the clean source given a noisy one.
 
-        x : (B, P, T);  sigma : (B,) or scalar;  cond : (B, P) or None
-        -> returns (B, P, T)
+        x : (B, P, T);  sigma : (B,) or scalar;  cond : (B, P) or None;
+        pop : (B,) long or None (global population id) -> returns (B, P, T)
         """
         if sigma.ndim == 0:
             sigma = sigma.expand(x.shape[0])
@@ -97,7 +98,7 @@ class EDMDenoiser(nn.Module):
         # in [0, 1], and scaling it by c_in would shrink it to nothing at high
         # sigma -- precisely the end of the trajectory where the sampler is
         # choosing *where* to put activity and most needs to be told.
-        f = self.net(c_in[b] * x, c_noise, cond=cond, cond_valid=cond_valid)
+        f = self.net(c_in[b] * x, c_noise, cond=cond, cond_valid=cond_valid, pop=pop)
         return c_skip[b] * x + c_out[b] * f
 
     def score(

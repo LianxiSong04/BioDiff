@@ -176,6 +176,7 @@ class ScoreNet(nn.Module):
         cfg: ModelConfig,
         adjacency: sparse.csr_matrix,
         cond_cfg: ConditionConfig | None = None,
+        n_populations: int | None = None,
     ) -> None:
         super().__init__()
         self.cfg = cfg
@@ -190,6 +191,19 @@ class ScoreNet(nn.Module):
 
         emb_dim = cfg.noise_embed_dim
         self.embed = NoiseEmbedding(emb_dim)
+
+        # Optional *global* population conditioning, orthogonal to the per-parcel
+        # location condition above. A population id (e.g. adult LEMON vs child
+        # HBN) selects an additive offset to the noise embedding -- the one global
+        # per-window signal every block already consumes -- so a single prior can
+        # hold two population-specific source distributions without them
+        # competing. Zero-initialized, so the conditioned net is an exact copy of
+        # the base prior until fine-tuning earns the offset, and `pop=None`
+        # forwards reproduce the base prior exactly (used by the E-step and by any
+        # unconditional caller).
+        self.pop_embed = nn.Embedding(n_populations, emb_dim) if n_populations else None
+        if self.pop_embed is not None:
+            nn.init.zeros_(self.pop_embed.weight)
         chans = [cfg.base_channels * m for m in cfg.ch_mult]
 
         # Two conditioning planes, not one: the location field itself and a
@@ -316,13 +330,18 @@ class ScoreNet(nn.Module):
         log_sigma: torch.Tensor,
         cond: torch.Tensor | None = None,
         cond_valid: torch.Tensor | None = None,
+        pop: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """x: (B, P, T), cond: (B, P) or None -> (B, P, T)."""
+        """x: (B, P, T), cond: (B, P) or None, pop: (B,) long or None -> (B, P, T)."""
         if x.shape[1] != self.n_parcels:
             raise ValueError(f"expected {self.n_parcels} parcels, got {x.shape[1]}")
         if cond is not None and not self.conditional:
             raise ValueError("model was built unconditional but a `cond` was passed")
+        if pop is not None and self.pop_embed is None:
+            raise ValueError("model was built without population conditioning but `pop` was passed")
         emb = self.embed(log_sigma)
+        if pop is not None:
+            emb = emb + self.pop_embed(pop)
         A = self.A_hat
 
         cemb = None
