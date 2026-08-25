@@ -80,6 +80,66 @@ def sample_sources(
     return np.concatenate(out, axis=0)
 
 
+@torch.no_grad()
+def sdedit_sources(
+    denoiser: EDMDenoiser,
+    normalizer: Normalizer,
+    cfg: Config,
+    s_nmm: np.ndarray,
+    sigma_edit: float,
+    device: str = "cuda",
+    seed: int = 0,
+    batch_size: int = 8,
+    num_steps: int = 64,
+    amp: bool = False,
+) -> tuple[np.ndarray, int, float]:
+    """SDEdit: noise NMM sources to `sigma_edit` and denoise back to 0.
+
+    The generation path that routes around the prior's dominant failure -- it can
+    *preserve* focality but not *create* it from noise (see scripts/19_sdedit.py).
+    Location and focal structure come from the NMM initialization, so no
+    conditioning is needed. All windows share one Karras schedule; the trajectory
+    starts at the schedule index whose sigma is nearest `sigma_edit` and runs Heun
+    to 0, so step density matches full sampling and `sigma_edit -> sigma_max`
+    recovers sampling-from-noise.
+
+    `s_nmm`: (n, P, T) in nA*m. Returns (edited (n, P, T) nA*m, start_idx, the
+    schedule sigma actually used).
+    """
+    from biodiff.models.diffusion import karras_sigmas
+
+    sigmas = karras_sigmas(cfg.diffusion, num_steps, device)
+    start_idx = int(torch.argmin((sigmas[:-1] - float(sigma_edit)).abs()))
+    sigma_start = float(sigmas[start_idx])
+    gen = torch.Generator(device=device)
+    gen.manual_seed(seed)
+
+    def denoise(xx: torch.Tensor, s_scalar: torch.Tensor) -> torch.Tensor:
+        sig = s_scalar.expand(xx.shape[0])
+        if not amp:
+            return denoiser(xx, sig)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            return denoiser(xx, sig).float()
+
+    out: list[np.ndarray] = []
+    for start in range(0, len(s_nmm), batch_size):
+        chunk = torch.as_tensor(s_nmm[start : start + batch_size], device=device, dtype=torch.float32)
+        s0 = normalizer.forward(chunk)
+        noise = torch.randn(s0.shape, device=device, generator=gen)
+        x = s0 + sigmas[start_idx] * noise
+        for i in range(start_idx, num_steps):
+            sc, sn = sigmas[i], sigmas[i + 1]
+            x0 = denoise(x, sc)
+            d = (x - x0) / sc
+            xn = x + (sn - sc) * d
+            if sn > 0:
+                d2 = (xn - denoise(xn, sn)) / sn
+                xn = x + (sn - sc) * 0.5 * (d + d2)
+            x = xn
+        out.append(normalizer.inverse(x).float().cpu().numpy())
+    return np.concatenate(out, axis=0), start_idx, sigma_start
+
+
 def generate_pairs(
     denoiser: EDMDenoiser,
     fwd: ForwardOperator,
