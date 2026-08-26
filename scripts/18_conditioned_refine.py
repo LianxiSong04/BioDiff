@@ -226,6 +226,8 @@ def main() -> None:
     ap.add_argument("--sample-steps", type=int, default=32)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="runs/phase3/conditioned_refine.json")
+    ap.add_argument("--save-ckpt", default="runs/phase3/conditioned_prior.pt",
+                    help="persist the refined conditioned prior (for SDEdit etc.); '' to skip")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -258,7 +260,7 @@ def main() -> None:
         pool = np.sort(rng.choice(f["s"].shape[0], size=min(args.n_basepool, f["s"].shape[0]), replace=False))
         s_base = torch.from_numpy(f["s"][pool].astype(np.float32)).to(device)
 
-    den, normalizer, _ = build_conditioned_denoiser(Path(args.ckpt), fwd_l, len(POP), device)
+    den, normalizer, base_cfg = build_conditioned_denoiser(Path(args.ckpt), fwd_l, len(POP), device)
     report = {"config": vars(args), "union_rank": rank_u, "union_dark": fwd_l.n_parcels - rank_u, "traj": []}
 
     def do_eval(seed):
@@ -296,6 +298,12 @@ def main() -> None:
                  it, m_loss, m["lemon_lsd"], m["hbn_lsd"], m["lemon_dark"], m["hbn_dark"], time.time() - te)
     for name in ("lemon", "hbn"):
         psd_curves[name]["conditioned"] = m[f"_{name}_psd"]
+
+    if args.save_ckpt:
+        ck = Path(args.save_ckpt); ck.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"model": den.state_dict(), "normalizer": normalizer.to_dict(),
+                    "config": base_cfg.to_dict(), "n_populations": len(POP), "pop_map": POP}, ck)
+        log.info("saved refined conditioned prior -> %s (pop_map %s)", ck, POP)
 
     out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w") as fp:

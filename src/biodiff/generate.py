@@ -92,8 +92,14 @@ def sdedit_sources(
     batch_size: int = 8,
     num_steps: int = 64,
     amp: bool = False,
+    pop: int | None = None,
 ) -> tuple[np.ndarray, int, float]:
     """SDEdit: noise NMM sources to `sigma_edit` and denoise back to 0.
+
+    `pop` (optional) selects a population branch of a population-conditioned prior
+    (`ScoreNet.pop_embed`): the NMM init supplies focality/location while the
+    refined branch supplies that population's real-data biology, sigma_edit the
+    sim/real trust dial. Requires a denoiser built with population conditioning.
 
     The generation path that routes around the prior's dominant failure -- it can
     *preserve* focality but not *create* it from noise (see scripts/19_sdedit.py).
@@ -116,10 +122,11 @@ def sdedit_sources(
 
     def denoise(xx: torch.Tensor, s_scalar: torch.Tensor) -> torch.Tensor:
         sig = s_scalar.expand(xx.shape[0])
+        pop_b = None if pop is None else torch.full((xx.shape[0],), int(pop), dtype=torch.long, device=device)
         if not amp:
-            return denoiser(xx, sig)
+            return denoiser(xx, sig, pop=pop_b)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            return denoiser(xx, sig).float()
+            return denoiser(xx, sig, pop=pop_b).float()
 
     out: list[np.ndarray] = []
     for start in range(0, len(s_nmm), batch_size):
