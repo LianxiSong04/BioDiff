@@ -124,8 +124,10 @@ def build_conditioned_denoiser(ckpt_path, fwd, n_pop, device):
     cfg = _from_dict(Config, ck["config"])
     net = ScoreNet(cfg.model, fwd.adjacency, cfg.condition, n_populations=n_pop).to(device)
     den = EDMDenoiser(net, cfg.diffusion).to(device)
-    missing, _ = den.load_state_dict(ck["ema"], strict=False)
-    assert missing == ["net.pop_embed.weight"], f"unexpected missing keys {missing}"
+    missing, unexpected = den.load_state_dict(ck["ema"], strict=False)
+    # the only fresh params are the per-block population FiLM embeddings
+    bad = [k for k in missing if "pop_film" not in k]
+    assert not bad and not unexpected, f"unexpected key mismatch: missing {bad} | unexpected {unexpected}"
     return den, Normalizer.from_dict(ck["normalizer"]), cfg
 
 

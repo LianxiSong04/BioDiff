@@ -115,7 +115,8 @@ class STBlock(nn.Module):
     """
 
     def __init__(
-        self, in_ch: int, out_ch: int, emb_dim: int, cfg: ModelConfig, cond_dim: int = 0
+        self, in_ch: int, out_ch: int, emb_dim: int, cfg: ModelConfig,
+        cond_dim: int = 0, n_pop: int = 0,
     ) -> None:
         super().__init__()
         k = cfg.temporal_kernel
@@ -145,12 +146,26 @@ class STBlock(nn.Module):
             nn.init.zeros_(self.cond_proj.weight)
             nn.init.zeros_(self.cond_proj.bias)
 
+        # Per-population FiLM: an *independent* per-channel scale/shift for this
+        # block, selected by the global population id. Unlike routing population
+        # through the shared noise-embedding offset -- which forces every block's
+        # population modulation to be a linear image of one vector through the
+        # noise pathway's own weights, so the populations compete for shared
+        # capacity and oscillate -- this gives each population its own free
+        # modulation at every block. Zero-init, so a fresh population-conditioned
+        # net is an exact copy of the base prior and pop=None reproduces it.
+        self.pop_film = None
+        if n_pop > 0:
+            self.pop_film = nn.Embedding(n_pop, out_ch * 2)
+            nn.init.zeros_(self.pop_film.weight)
+
     def forward(
         self,
         x: torch.Tensor,
         emb: torch.Tensor,
         A_hat: torch.Tensor,
         cemb: torch.Tensor | None = None,
+        pop: torch.Tensor | None = None,
     ) -> torch.Tensor:
         h = self.conv1(F.silu(self.norm1(x)))
         scale, shift = self.emb_proj(emb)[:, :, None, None].chunk(2, dim=1)
@@ -159,6 +174,10 @@ class STBlock(nn.Module):
             c_scale, c_shift = self.cond_proj(cemb).chunk(2, dim=1)
             scale = scale + c_scale
             shift = shift + c_shift
+        if self.pop_film is not None and pop is not None:
+            p_scale, p_shift = self.pop_film(pop)[:, :, None, None].chunk(2, dim=1)
+            scale = scale + p_scale
+            shift = shift + p_shift
         h = self.norm2(h) * (1 + scale) + shift
         h = self.graph(self.dropout(F.silu(h)), A_hat)
         return h + self.skip(x)
@@ -192,18 +211,16 @@ class ScoreNet(nn.Module):
         emb_dim = cfg.noise_embed_dim
         self.embed = NoiseEmbedding(emb_dim)
 
-        # Optional *global* population conditioning, orthogonal to the per-parcel
-        # location condition above. A population id (e.g. adult LEMON vs child
-        # HBN) selects an additive offset to the noise embedding -- the one global
-        # per-window signal every block already consumes -- so a single prior can
-        # hold two population-specific source distributions without them
-        # competing. Zero-initialized, so the conditioned net is an exact copy of
-        # the base prior until fine-tuning earns the offset, and `pop=None`
-        # forwards reproduce the base prior exactly (used by the E-step and by any
-        # unconditional caller).
-        self.pop_embed = nn.Embedding(n_populations, emb_dim) if n_populations else None
-        if self.pop_embed is not None:
-            nn.init.zeros_(self.pop_embed.weight)
+        # Optional population conditioning (e.g. adult LEMON vs child HBN),
+        # orthogonal to the per-parcel location condition. Delivered as an
+        # independent per-population FiLM *inside every block* (see STBlock),
+        # NOT as a single offset to the shared noise embedding: routing it through
+        # the noise pathway couples both populations to one vector and the noise
+        # weights, so they compete for shared capacity and oscillate. Per-block
+        # FiLM gives each population its own free modulation everywhere; zero-init
+        # keeps a fresh net identical to the base prior, and pop=None reproduces it.
+        self.n_pop = int(n_populations) if n_populations else 0
+        n_pop = self.n_pop
         chans = [cfg.base_channels * m for m in cfg.ch_mult]
 
         # Two conditioning planes, not one: the location field itself and a
@@ -243,7 +260,7 @@ class ScoreNet(nn.Module):
         for lvl, c in enumerate(chans):
             blocks = nn.ModuleList()
             for _ in range(cfg.blocks_per_level):
-                blocks.append(STBlock(ch, c, emb_dim, cfg, cond_dim))
+                blocks.append(STBlock(ch, c, emb_dim, cfg, cond_dim, n_pop))
                 ch = c
                 skip_chans.append(ch)
             self.down_blocks.append(blocks)
@@ -254,8 +271,8 @@ class ScoreNet(nn.Module):
                 skip_chans.append(ch)
 
         # --- middle ---
-        self.mid1 = STBlock(ch, ch, emb_dim, cfg, cond_dim)
-        self.mid2 = STBlock(ch, ch, emb_dim, cfg, cond_dim)
+        self.mid1 = STBlock(ch, ch, emb_dim, cfg, cond_dim, n_pop)
+        self.mid2 = STBlock(ch, ch, emb_dim, cfg, cond_dim, n_pop)
 
         # --- decoder ---
         self.up_blocks = nn.ModuleList()
@@ -263,7 +280,7 @@ class ScoreNet(nn.Module):
         for lvl, c in reversed(list(enumerate(chans))):
             blocks = nn.ModuleList()
             for _ in range(cfg.blocks_per_level + 1):
-                blocks.append(STBlock(ch + skip_chans.pop(), c, emb_dim, cfg, cond_dim))
+                blocks.append(STBlock(ch + skip_chans.pop(), c, emb_dim, cfg, cond_dim, n_pop))
                 ch = c
             self.up_blocks.append(blocks)
             if lvl > 0:
@@ -283,6 +300,7 @@ class ScoreNet(nn.Module):
         emb: torch.Tensor,
         A: torch.Tensor,
         cemb: torch.Tensor | None = None,
+        pop: torch.Tensor | None = None,
     ):
         """Apply a block, optionally recomputing its internals in backward.
 
@@ -294,8 +312,8 @@ class ScoreNet(nn.Module):
         False and no recompute is paid for.
         """
         if self.cfg.grad_checkpoint and torch.is_grad_enabled():
-            return checkpoint(blk, h, emb, A, cemb, use_reentrant=False)
-        return blk(h, emb, A, cemb)
+            return checkpoint(blk, h, emb, A, cemb, pop, use_reentrant=False)
+        return blk(h, emb, A, cemb, pop)
 
     def _cond_planes(
         self,
@@ -337,11 +355,9 @@ class ScoreNet(nn.Module):
             raise ValueError(f"expected {self.n_parcels} parcels, got {x.shape[1]}")
         if cond is not None and not self.conditional:
             raise ValueError("model was built unconditional but a `cond` was passed")
-        if pop is not None and self.pop_embed is None:
+        if pop is not None and self.n_pop == 0:
             raise ValueError("model was built without population conditioning but `pop` was passed")
         emb = self.embed(log_sigma)
-        if pop is not None:
-            emb = emb + self.pop_embed(pop)
         A = self.A_hat
 
         cemb = None
@@ -360,17 +376,17 @@ class ScoreNet(nn.Module):
         skips = [h]
         for lvl, blocks in enumerate(self.down_blocks):
             for blk in blocks:
-                h = self._run(blk, h, emb, A, cemb)
+                h = self._run(blk, h, emb, A, cemb, pop)
                 skips.append(h)
             if lvl < len(self.downsamples):
                 h = self.downsamples[lvl](h)
                 skips.append(h)
 
-        h = self._run(self.mid2, self._run(self.mid1, h, emb, A, cemb), emb, A, cemb)
+        h = self._run(self.mid2, self._run(self.mid1, h, emb, A, cemb, pop), emb, A, cemb, pop)
 
         for i, blocks in enumerate(self.up_blocks):
             for blk in blocks:
-                h = self._run(blk, torch.cat([h, skips.pop()], dim=1), emb, A, cemb)
+                h = self._run(blk, torch.cat([h, skips.pop()], dim=1), emb, A, cemb, pop)
             if i < len(self.upsamples):
                 h = self.upsamples[i](h)
 
