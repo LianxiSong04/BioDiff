@@ -63,21 +63,32 @@ HBN_CHANNELS = [f"E{i}" for i in range(1, 129)]
 
 
 # --- data ---------------------------------------------------------------------
-def hbn_sex_per_window(hbn_h5: Path, hbn_dir: str) -> np.ndarray:
-    """Reconstruct each window's subject sex (0=F,1=M,-1=unknown) via ingest order."""
+def hbn_labels(hbn_h5: Path, hbn_dir: str) -> tuple[np.ndarray, np.ndarray]:
+    """Per-window (sex 0=F/1=M/-1=unknown, age float/nan) via the ingest file order.
+
+    age is the spectral target: the aperiodic 1/f exponent flattens across
+    development, so if B2's aperiodic-slope gain is real utility it should help age
+    where it did not help the spatial sex decode.
+    """
     sets = sorted(glob.glob(str(Path(hbn_dir) / "sub-*" / "eeg" / "*task-RestingState_eeg.set")))
     ids = [Path(s).name.split("_")[0] for s in sets]
-    meta = {}
+    sexmap, agemap = {}, {}
     pfile = Path(hbn_dir) / "participants.tsv"
     if not pfile.exists():
         pfile = Path(hbn_dir).parent / "participants.tsv"
     with open(pfile) as f:
         for row in csv.DictReader(f, delimiter="\t"):
-            meta[row["participant_id"]] = row["sex"]
+            sexmap[row["participant_id"]] = row["sex"]
+            try:
+                agemap[row["participant_id"]] = float(row["age"])
+            except (ValueError, KeyError):
+                agemap[row["participant_id"]] = np.nan
     with h5py.File(hbn_h5, "r") as h:
         subj = h["subject"][:]
     code = {"F": 0, "M": 1}
-    return np.array([code.get(meta.get(ids[i], "?"), -1) for i in subj], dtype=np.int64)
+    sex = np.array([code.get(sexmap.get(ids[i], "?"), -1) for i in subj], dtype=np.int64)
+    age = np.array([agemap.get(ids[i], np.nan) for i in subj], dtype=np.float64)
+    return sex, age
 
 
 def build_operator(cfg):
@@ -158,6 +169,32 @@ def probe_bacc(lin, emb, y, device, n_boot, seed):
     return point, float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))
 
 
+def fit_regressor(emb, y, device, seed, steps=600, wd=1e-3):
+    """Ridge-ish linear regression via full-batch Adam on standardized targets."""
+    torch.manual_seed(seed)
+    Xt = torch.as_tensor(emb, dtype=torch.float32, device=device)
+    ymu, ysd = float(np.mean(y)), float(np.std(y) + 1e-8)
+    yt = torch.as_tensor((y - ymu) / ysd, dtype=torch.float32, device=device)[:, None]
+    lin = torch.nn.Linear(Xt.shape[1], 1).to(device)
+    opt = torch.optim.Adam(lin.parameters(), lr=0.05, weight_decay=wd)
+    for _ in range(steps):
+        opt.zero_grad(); ((lin(Xt) - yt) ** 2).mean().backward(); opt.step()
+    return lin, ymu, ysd
+
+
+@torch.no_grad()
+def probe_r(lin, ymu, ysd, emb, y, device, n_boot, seed):
+    """Pearson r and MAE (years) of predicted vs true, with bootstrap CI on r."""
+    pred = lin(torch.as_tensor(emb, dtype=torch.float32, device=device)).cpu().numpy()[:, 0] * ysd + ymu
+    def r(a, b):
+        a, b = a - a.mean(), b - b.mean()
+        return float((a @ b) / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-12))
+    point = r(pred, y); mae = float(np.abs(pred - y).mean())
+    rng = np.random.default_rng(seed); n = len(y)
+    boot = [r(pred[idx], y[idx]) for idx in (rng.integers(0, n, n) for _ in range(n_boot))]
+    return point, mae, float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default="configs/phase1.yaml")
@@ -188,24 +225,25 @@ def main() -> None:
     fwd, reidx = build_operator(cfg)
     P, n_ch = fwd.n_parcels, fwd.n_channels
 
-    # --- real HBN with sex labels, subject-level split ----------------------
-    sex = hbn_sex_per_window(Path(args.hbn), args.hbn_dir)
+    # --- real HBN with sex + age labels, subject-level split ----------------
+    sex, age = hbn_labels(Path(args.hbn), args.hbn_dir)
+    labeled = (sex >= 0) & np.isfinite(age)
     with h5py.File(args.hbn, "r") as h:
         split = h["split"][:]
-        tr_idx = np.flatnonzero((split == 0) & (sex >= 0))
-        va_idx = np.flatnonzero((split == 1) & (sex >= 0))
-        # probe-train subsample; keep all val
+        tr_idx = np.flatnonzero((split == 0) & labeled)
+        va_idx = np.flatnonzero((split == 1) & labeled)
         if len(tr_idx) > args.n_probe_train:
             tr_idx = np.sort(rng.choice(tr_idx, args.n_probe_train, replace=False))
-        x_tr = h["x"][tr_idx][:, reidx].astype(np.float32); y_tr = sex[tr_idx]
-        x_va = h["x"][va_idx][:, reidx].astype(np.float32); y_va = sex[va_idx]
-        # real pretraining pool (unlabeled use): subsample train windows
+        x_tr = h["x"][tr_idx][:, reidx].astype(np.float32)
+        x_va = h["x"][va_idx][:, reidx].astype(np.float32)
         rp = np.flatnonzero(split == 0)
         rp = np.sort(rng.choice(rp, size=min(args.n_pretrain, len(rp)), replace=False))
         x_real_pre = h["x"][rp][:, reidx].astype(np.float32)
-    log.info("real HBN: probe-train %d (F%d/M%d) | val %d (F%d/M%d)",
-             len(y_tr), int((y_tr == 0).sum()), int((y_tr == 1).sum()),
-             len(y_va), int((y_va == 0).sum()), int((y_va == 1).sum()))
+    sex_tr, sex_va = sex[tr_idx], sex[va_idx]
+    age_tr, age_va = age[tr_idx], age[va_idx]
+    log.info("real HBN: probe-train %d (F%d/M%d) | val %d | age %.1f-%.1f (mean %.1f)",
+             len(sex_tr), int((sex_tr == 0).sum()), int((sex_tr == 1).sum()), len(sex_va),
+             float(age_va.min()), float(age_va.max()), float(age_va.mean()))
 
     # --- synthetic pretraining corpora (HBN scalp) --------------------------
     base_den, base_norm, _ = build_trainable_denoiser(Path(args.base_ckpt), fwd, device)
@@ -229,7 +267,7 @@ def main() -> None:
     free_cuda()
 
     # --- arms: pretrain -> freeze -> probe real sex -------------------------
-    report = {"config": vars(args), "pop_map": pop_map, "n_val": int(len(y_va)),
+    report = {"config": vars(args), "pop_map": pop_map, "n_val": int(len(sex_va)),
               "chance_balanced": 0.5, "arms": {}}
     encoders = {"scratch": (ConvEncoder(n_ch).to(device), float("nan"))}
     for name, corpus in corpora.items():
@@ -244,16 +282,27 @@ def main() -> None:
         emb_va = embed_all(enc, x_va, device)
         mu, sd = emb_tr.mean(0), emb_tr.std(0) + 1e-6
         emb_tr = (emb_tr - mu) / sd; emb_va = (emb_va - mu) / sd
+        # sex (classification, balanced acc)
         accs, los, his = [], [], []
         for ps in args.probe_seeds:
-            lin = fit_probe(emb_tr, y_tr, 2, device, seed=ps)
-            pt, lo, hi = probe_bacc(lin, emb_va, y_va, device, args.n_boot, seed=ps)
+            lin = fit_probe(emb_tr, sex_tr, 2, device, seed=ps)
+            pt, lo, hi = probe_bacc(lin, emb_va, sex_va, device, args.n_boot, seed=ps)
             accs.append(pt); los.append(lo); his.append(hi)
-        report["arms"][name] = {"pretrain_mse": mse, "bacc": float(np.mean(accs)),
-                                "bacc_std": float(np.std(accs)),
-                                "ci_lo": float(np.mean(los)), "ci_hi": float(np.mean(his))}
-        log.info("PROBE %-12s balanced-acc %.3f +-%.3f  CI[%.3f,%.3f]",
-                 name, np.mean(accs), np.std(accs), np.mean(los), np.mean(his))
+        # age (regression, Pearson r + MAE) -- the SPECTRAL target
+        rs, maes, rlo, rhi = [], [], [], []
+        for ps in args.probe_seeds:
+            reg, ym, ys = fit_regressor(emb_tr, age_tr, device, seed=ps)
+            r, mae_yr, lo_r, hi_r = probe_r(reg, ym, ys, emb_va, age_va, device, args.n_boot, seed=ps)
+            rs.append(r); maes.append(mae_yr); rlo.append(lo_r); rhi.append(hi_r)
+        report["arms"][name] = {
+            "pretrain_mse": mse,
+            "sex_bacc": float(np.mean(accs)), "sex_ci_lo": float(np.mean(los)), "sex_ci_hi": float(np.mean(his)),
+            "age_r": float(np.mean(rs)), "age_mae": float(np.mean(maes)),
+            "age_ci_lo": float(np.mean(rlo)), "age_ci_hi": float(np.mean(rhi)),
+        }
+        log.info("PROBE %-12s | sex bacc %.3f CI[%.3f,%.3f] | age r %.3f CI[%.3f,%.3f] MAE %.2fyr",
+                 name, np.mean(accs), np.mean(los), np.mean(his),
+                 np.mean(rs), np.mean(rlo), np.mean(rhi), np.mean(maes))
 
     out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w") as fp:
@@ -265,31 +314,46 @@ def main() -> None:
 
 def _verdict(report):
     a = report["arms"]
-    log.info("=" * 78)
-    log.info("VERDICT (real HBN sex, balanced acc; chance 0.5): transfer if base_synth/cond_sdedit > scratch.")
     order = [k for k in ("scratch", "base_synth", "cond_sdedit", "real_pretrain") if k in a]
+    log.info("=" * 78)
+    log.info("VERDICT: transfer if synth > scratch. Key Q: does cond_sdedit beat base_synth on AGE")
+    log.info("(spectral -- where B2's aperiodic gain should matter) more than on SEX (spatial)?")
+    log.info("  %-12s | %-22s | %-22s", "arm", "sex balanced-acc", "age Pearson r (MAE yr)")
     for k in order:
-        log.info("  %-12s %.3f  CI[%.3f,%.3f]", k, a[k]["bacc"], a[k]["ci_lo"], a[k]["ci_hi"])
+        d = a[k]
+        log.info("  %-12s | %.3f [%.3f,%.3f]      | %.3f [%.3f,%.3f]  (%.2f)",
+                 k, d["sex_bacc"], d["sex_ci_lo"], d["sex_ci_hi"],
+                 d["age_r"], d["age_ci_lo"], d["age_ci_hi"], d["age_mae"])
     if "cond_sdedit" in a and "base_synth" in a:
-        log.info("  cond_sdedit - base_synth = %+.3f | cond_sdedit - scratch = %+.3f",
-                 a["cond_sdedit"]["bacc"] - a["base_synth"]["bacc"],
-                 a["cond_sdedit"]["bacc"] - a["scratch"]["bacc"])
+        cs, bs = a["cond_sdedit"], a["base_synth"]
+        log.info("  cond_sdedit - base_synth:  sex %+.3f | age r %+.3f  <- is the age gain bigger?",
+                 cs["sex_bacc"] - bs["sex_bacc"], cs["age_r"] - bs["age_r"])
 
 
 def _plot(report, path):
     a = report["arms"]
     order = [k for k in ("scratch", "base_synth", "cond_sdedit", "real_pretrain") if k in a]
     colors = {"scratch": "C7", "base_synth": "C0", "cond_sdedit": "C2", "real_pretrain": "C3"}
-    fig, ax = plt.subplots(figsize=(7, 5))
     xs = np.arange(len(order))
-    ax.bar(xs, [a[k]["bacc"] for k in order], color=[colors[k] for k in order])
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    # sex (spatial): balanced accuracy
+    ax = axes[0]
+    ax.bar(xs, [a[k]["sex_bacc"] for k in order], color=[colors[k] for k in order])
     for i, k in enumerate(order):
-        ax.plot([i, i], [a[k]["ci_lo"], a[k]["ci_hi"]], color="k", lw=1.5)
+        ax.plot([i, i], [a[k]["sex_ci_lo"], a[k]["sex_ci_hi"]], color="k", lw=1.5)
     ax.axhline(report["chance_balanced"], ls=":", color="k", label="chance")
     ax.set_xticks(xs); ax.set_xticklabels(order, rotation=15)
-    ax.set_ylabel("balanced accuracy (real HBN sex)")
-    ax.set_title("B3: downstream transfer on real data (pretraining corpus)")
-    ax.legend(fontsize=8); fig.tight_layout(); fig.savefig(path, dpi=110); plt.close(fig)
+    ax.set_ylabel("balanced accuracy"); ax.set_title("SEX (spatial task)"); ax.legend(fontsize=8)
+    # age (spectral): Pearson r
+    ax = axes[1]
+    ax.bar(xs, [a[k]["age_r"] for k in order], color=[colors[k] for k in order])
+    for i, k in enumerate(order):
+        ax.plot([i, i], [a[k]["age_ci_lo"], a[k]["age_ci_hi"]], color="k", lw=1.5)
+    ax.axhline(0, ls=":", color="k")
+    ax.set_xticks(xs); ax.set_xticklabels(order, rotation=15)
+    ax.set_ylabel("age prediction r"); ax.set_title("AGE (spectral task)")
+    fig.suptitle("B3: real-data downstream transfer by pretraining corpus")
+    fig.tight_layout(); fig.savefig(path, dpi=110); plt.close(fig)
 
 
 if __name__ == "__main__":
