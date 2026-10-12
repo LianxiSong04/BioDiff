@@ -204,6 +204,60 @@ class SimulateConfig:
     # Calibrated so background alpha lands at physiological scalp microvolts.
     source_scale_nAm_per_mV: float = 2.0
 
+    # --- Asynchronous broadband background (Phase 4) ------------------------
+    # Jansen-Rit is a lowpass system: the clean projected scalp has a log-log
+    # slope near -4.8 where real EEG sits at -1 to -2 (HBN aperiodic exponent
+    # ~1.76, LEMON ~1.62, the base prior's generated scalp ~2.4). The scalp-level
+    # measurement noise (`projection.make_noise`) papers over this for the
+    # *observations*, but the source prior never sees broadband, and DPS can only
+    # inject what the denoiser can produce. So the broadband floor is added here,
+    # at the SOURCE level, as asynchronous 1/f activity on every parcel, scaled
+    # per window so that it carries `background_1f_fraction` of the resulting
+    # background-parcel power (0 = off, which reproduces the Phase 1 corpus
+    # bit-for-bit). The patch sits ~40x above background, so it keeps dominating;
+    # `scripts/25_calibrate_broadband.py` picks the fraction against the real
+    # scalp exponent and checks that focality survives.
+    background_1f_fraction: float = 0.0
+    background_1f_exponent: float = 1.0  # power ~ 1/f^exponent
+
+    # --- Background shaping (Phase 4b) --------------------------------------
+    # Even with the floor, the clean projected scalp carries an alpha peak ~+2
+    # log10 units above the aperiodic line where real HBN scalp sits at ~+0.4
+    # (scripts/23 corpus stats), and the B3 controls showed that masked
+    # reconstruction of such a near-sinusoid teaches an encoder little. Both
+    # knobs act on the NON-active parcels only (the patches keep their waveforms
+    # and mutual coherence), after DC removal and nA*m scaling and BEFORE the
+    # broadband floor, so `background_1f_fraction` keeps its meaning relative
+    # to the shaped background. Defaults reproduce the Phase 1 / Phase 4 corpora
+    # bit-for-bit. `scripts/25_calibrate_broadband.py --gains --jitters-ms`
+    # sweeps them.
+    #
+    # What they can and cannot do (scripts/27_alpha_diagnostic.py, Oct 2026):
+    # the background parcels are already mutually INCOHERENT at alpha (pooled
+    # MSC 0.0046 against a 0.0044 permutation null; an analytic incoherent sum
+    # reproduces the raw scalp alpha_pw), and the scalp alpha_pw simply mirrors
+    # each parcel's own alpha-over-aperiodic ratio (+2.2 at the source, +2.0 at
+    # the scalp for the f=0.3 corpus). So neither knob fixes alpha_pw: jitter
+    # keeps every parcel's spectrum and there is no coherence left to remove
+    # (-0.05 measured, mostly the wrap-around seam), and gain is rescaled away
+    # by the floor. The lever for alpha_pw is `background_1f_fraction` (f=0.9
+    # gives +0.96; scripts/25 high-fraction run) or the Jansen-Rit background
+    # operating point. The knobs stay because they move what they were built
+    # to move.
+    #
+    # `background_gain` multiplies the non-active parcels, i.e. the patch-vs-
+    # background balance: with f=0.3, max/median focality 43 -> 122 at 0.5 and
+    # -> 490 at 0.25. That is the natural partner of a high floor fraction,
+    # which dilutes patch dominance (focality 5.5 at f=0.9).
+    background_gain: float = 1.0
+    # `background_phase_jitter_ms` rolls every non-active parcel by its own
+    # random circular shift, uniform in [0, jitter_ms]: each parcel's spectrum
+    # is kept exactly and only the inter-parcel phase relations change (200 ms
+    # spans ~2 alpha cycles). Measured to be a no-op on alpha_pw for this
+    # simulator (see above); available for a coupling regime that does
+    # synchronise the background.
+    background_phase_jitter_ms: float = 0.0
+
     n_delay_bins: int = 8
     sim_batch: int = 512  # windows simulated in parallel on the GPU
     device: str = "cuda"

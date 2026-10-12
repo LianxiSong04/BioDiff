@@ -25,6 +25,7 @@ from tqdm import tqdm
 
 from biodiff.config import Config
 from biodiff.forward.leadfield import ForwardOperator
+from biodiff.projection import pink_noise
 from biodiff.simulate.connectome import Connectome, build_connectome, discretize_delays, grow_patch
 from biodiff.simulate.jansen_rit import JansenRitNetwork
 
@@ -120,6 +121,122 @@ def _decimate(x: torch.Tensor, factor: int, numtaps_per_factor: int = 8) -> torc
     return out.reshape(batch, n, -1)
 
 
+def shape_background(
+    y: np.ndarray,
+    active_mask: np.ndarray,
+    gain: float,
+    jitter_samples: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Scale and/or phase-jitter the NON-active parcels of a batch of source windows.
+
+    `y`: (bs, n_parcels, n_times) DC-removed sources; `active_mask`: (bs,
+    n_parcels) bool, the designed patch membership. Active parcels are returned
+    bit-identical, so the patches keep their waveforms and their mutual
+    coherence. With `gain == 1` and `jitter_samples == 0` the input object is
+    returned untouched and `rng` is not consumed (Phase 1 reproduced bit-for-bit).
+
+    `gain` multiplies every non-active parcel (a float32 times 0.5 is exact, so
+    the test "gain 0.5 halves the background RMS" holds to the bit).
+
+    `jitter_samples` > 0 rolls every non-active parcel circularly along time by
+    its own integer shift, uniform in [0, jitter_samples]. A circular shift is a
+    permutation of the samples, so each parcel's power spectrum (the full-window
+    periodogram) is exactly preserved -- only the phase relations BETWEEN parcels
+    change. It was built to test whether the scalp alpha excess comes from the
+    connectome-coupled background parcels adding coherently (~N^2) where the
+    asynchronous floor adds incoherently (~N). `scripts/27_alpha_diagnostic.py`
+    found that it does not: the background parcels are already incoherent at
+    alpha (pooled MSC at the permutation null), and the scalp alpha_pw mirrors
+    each parcel's own alpha-over-aperiodic ratio, so the jitter moves alpha_pw
+    by ~-0.05 at most -- mostly the wrap-around seam a roll creates (the window
+    is not periodic), which the diagnostic measures against a same-shift
+    control. The knob is kept for a coupling regime that does synchronise the
+    background; the lever for alpha_pw is the floor fraction (see config).
+
+    The shifts are drawn for every parcel of the batch, (bs, n_parcels), so the
+    `rng` stream advances by a shape-determined amount whatever the mask holds;
+    shifts on active parcels are discarded.
+    """
+    if gain < 0.0:
+        raise ValueError(f"background_gain must be >= 0, got {gain}")
+    if jitter_samples < 0:
+        raise ValueError(f"jitter_samples must be >= 0, got {jitter_samples}")
+    if gain == 1.0 and jitter_samples == 0:
+        return y
+    y = np.asarray(y)
+    active_mask = np.asarray(active_mask, dtype=bool)
+    bs, n_parcels, n_times = y.shape
+    if active_mask.shape != (bs, n_parcels):
+        raise ValueError(f"active_mask shape {active_mask.shape} != {(bs, n_parcels)}")
+    out = np.array(y, copy=True)  # keeps dtype; active rows are never written
+    bg = ~active_mask
+    if jitter_samples > 0:
+        shifts = rng.integers(0, int(jitter_samples) + 1, size=(bs, n_parcels))
+        t = np.arange(n_times)
+        for i in range(bs):
+            rows = np.flatnonzero(bg[i])
+            if rows.size == 0:
+                continue
+            idx = (t[None, :] - shifts[i, rows, None]) % n_times  # == np.roll(row, shift)
+            out[i, rows] = np.take_along_axis(y[i, rows], idx, axis=-1)
+    if gain != 1.0:
+        out[bg] *= out.dtype.type(gain) if np.issubdtype(out.dtype, np.floating) else gain
+    return out
+
+
+def add_broadband_background(
+    y: np.ndarray,
+    active_mask: np.ndarray,
+    frac: float,
+    exponent: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Add asynchronous 1/f background to every parcel of a batch of source windows.
+
+    `y`: (bs, n_parcels, n_times) DC-removed sources in nA*m; `active_mask`:
+    (bs, n_parcels) bool, the designed patch membership. Returns a new array
+    (float64) with the broadband component added; with `frac == 0` the input is
+    returned untouched and `rng` is not consumed, so the Phase 1 corpus is
+    reproduced bit-for-bit.
+
+    Per window, the component is pink noise (`projection.pink_noise`, unit
+    variance per parcel, DC bin zero) scaled so its per-parcel RMS equals
+    `alpha * r_bg`, where `r_bg` is that window's median RMS over NON-active
+    parcels and `alpha = sqrt(frac / (1 - frac))`. The resulting background
+    power is `r_bg^2 / (1 - frac)`, of which the broadband part is exactly
+    `frac`. It goes on the active parcels too: a background floor that
+    stopped at the patch boundary would be an unphysical spatial label, and
+    the patch is ~40x above background, so it keeps dominating (checked by the
+    calibration script).
+
+    Independent per parcel, deliberately: this stands for the asynchronous
+    activity the neural mass model cannot produce, not for coupled dynamics.
+    Spatial correlation at the scalp then comes from the lead field alone,
+    exactly as `projection.make_noise` builds the biological noise.
+    """
+    if not 0.0 <= frac < 1.0:
+        raise ValueError(f"background_1f_fraction must be in [0, 1), got {frac}")
+    if frac == 0.0:
+        return y
+    y = np.asarray(y)
+    active_mask = np.asarray(active_mask, dtype=bool)
+    bs, n_parcels, n_times = y.shape
+    if active_mask.shape != (bs, n_parcels):
+        raise ValueError(f"active_mask shape {active_mask.shape} != {(bs, n_parcels)}")
+
+    rms = np.sqrt((y.astype(np.float64) ** 2).mean(axis=-1))  # (bs, n_parcels)
+    r_bg = np.empty(bs)
+    for i in range(bs):
+        bg = rms[i][~active_mask[i]]
+        # Fall back to all parcels if a window somehow has no background parcel.
+        r_bg[i] = np.median(bg) if bg.size else np.median(rms[i])
+
+    alpha = np.sqrt(frac / (1.0 - frac))
+    z = pink_noise((bs, n_parcels, n_times), exponent, rng)  # unit std per parcel, no DC
+    return y + z * (alpha * r_bg)[:, None, None]
+
+
 def build_network(cfg: Config, fwd: ForwardOperator) -> tuple[JansenRitNetwork, Connectome]:
     """Assemble the connectome and NMM network for this forward operator."""
     conn = build_connectome(fwd.centroids, fwd.parcel_names, cfg.connectome)
@@ -171,6 +288,25 @@ def simulate_dataset(
     rng = np.random.default_rng(seed)
     gen = torch.Generator(device=sc.device)
     gen.manual_seed(int(seed))
+    # The broadband floor draws from its own stream, derived from the same seed
+    # rather than taken from `rng`: pulling it from `rng` would shift every
+    # later batch's window specs, so a corpus with the floor would no longer be
+    # the same windows as one without it. Kept separate, `data/broadband` is
+    # the Phase 1 corpus window-for-window plus the floor -- which is what makes
+    # a base-vs-broadband prior comparison paired instead of a redraw.
+    rng_1f = np.random.default_rng([int(seed), 0x1F])
+    if not 0.0 <= sc.background_1f_fraction < 1.0:
+        raise ValueError(f"simulate.background_1f_fraction must be in [0, 1), got {sc.background_1f_fraction}")
+    # Background shaping (gain / phase jitter of the non-active parcels) draws
+    # from a third seed-derived stream for the same reason: a shaped corpus must
+    # stay the Phase 1 corpus window-for-window, and must not shift the floor's
+    # draws either. Consumed only when the jitter is on.
+    rng_bg = np.random.default_rng([int(seed), 0x2A])
+    if sc.background_gain < 0.0:
+        raise ValueError(f"simulate.background_gain must be >= 0, got {sc.background_gain}")
+    if sc.background_phase_jitter_ms < 0.0:
+        raise ValueError(f"simulate.background_phase_jitter_ms must be >= 0, got {sc.background_phase_jitter_ms}")
+    jitter_samples = int(round(sc.background_phase_jitter_ms * sc.fs / 1000.0))
 
     log.info(
         "simulating %d windows -> %s (%d parcels x %d samples @ %.0f Hz, %.2f GB)",
@@ -194,6 +330,11 @@ def simulate_dataset(
         f.attrs["parcel_names"] = np.array(fwd.parcel_names, dtype=h5py.string_dtype())
         f.attrs["regime_names"] = np.array(REGIME_NAMES, dtype=h5py.string_dtype())
         f.attrs["source_scale_nAm_per_mV"] = sc.source_scale_nAm_per_mV
+        f.attrs["background_1f_fraction"] = sc.background_1f_fraction
+        f.attrs["background_1f_exponent"] = sc.background_1f_exponent
+        f.attrs["background_gain"] = sc.background_gain
+        f.attrs["background_phase_jitter_ms"] = sc.background_phase_jitter_ms
+        f.attrs["background_phase_jitter_samples"] = jitter_samples
         f.attrs["seed"] = seed
         f.attrs["units"] = "nA*m"
 
@@ -232,8 +373,24 @@ def simulate_dataset(
             # mV -> nA*m, the unit the lead field expects (modulo the nano).
             y = y * sc.source_scale_nAm_per_mV
 
-            ds[start : start + bs] = y.cpu().numpy().astype(np.float32)
-            d_mask[start : start + bs] = np.stack([sp.active_mask for sp in specs]).astype(np.uint8)
+            y_np = y.cpu().numpy()
+            active = np.stack([sp.active_mask for sp in specs])
+            # Background shaping (Phase 4b; off by default): gain and/or phase
+            # jitter on the NON-active parcels, BEFORE the broadband floor so the
+            # floor is scaled against the shaped background and
+            # `background_1f_fraction` keeps its meaning. See `shape_background`.
+            if sc.background_gain != 1.0 or jitter_samples > 0:
+                y_np = shape_background(y_np, active, sc.background_gain, jitter_samples, rng_bg)
+            # Asynchronous broadband floor at the source (Phase 4; off by
+            # default). Seed-derived stream, so the corpus stays reproducible
+            # and paired with the fraction-0 one; see `add_broadband_background`.
+            if sc.background_1f_fraction > 0:
+                y_np = add_broadband_background(
+                    y_np, active, sc.background_1f_fraction, sc.background_1f_exponent, rng_1f,
+                )
+
+            ds[start : start + bs] = y_np.astype(np.float32)
+            d_mask[start : start + bs] = active.astype(np.uint8)
             d_seed[start : start + bs] = np.stack([sp.seed_idx for sp in specs])
             d_reg[start : start + bs] = np.stack([sp.seed_regime for sp in specs])
             d_K[start : start + bs] = np.array([sp.K for sp in specs], dtype=np.float32)

@@ -20,6 +20,17 @@ the base prior); only the M-step and evaluation are population-conditioned.
 
 Success looks like both LEMON *and* HBN spectral distance falling (vs the ~flat
 joint-unconditional run), with the dark subspace still frozen.
+
+Two passive add-ons (neither touches the E-step, M-step, eval order or seeds, so
+`--seed 0` reproduces the earlier runs exactly):
+  --save-best-dir  keeps, per branch, a CPU snapshot of the weights at the
+                   iteration with the lowest {branch}_lsd so far (the trajectory
+                   oscillates, so the final iterate is often not the best one)
+                   and writes best_lemon.pt / best_hbn.pt / final.pt at the end.
+  --ema-decay      maintains an EMA shadow of the denoiser, updated after every
+                   M-step optimizer step but never used for the E-step or the
+                   per-iteration eval; it gets ONE extra evaluation at the end
+                   (report['ema_final']) and rides along in the checkpoints.
 """
 
 from __future__ import annotations
@@ -60,6 +71,7 @@ from biodiff.inverse.refine import (  # noqa: E402
 from biodiff.models import EDMDenoiser, Normalizer, ScoreNet, sample_sigma  # noqa: E402
 from biodiff.models.diffusion import karras_sigmas  # noqa: E402
 from biodiff.projection import project_to_scalp  # noqa: E402
+from biodiff.train import EMA  # noqa: E402
 
 log = logging.getLogger("p3cond")
 
@@ -131,8 +143,56 @@ def build_conditioned_denoiser(ckpt_path, fwd, n_pop, device):
     return den, Normalizer.from_dict(ck["normalizer"]), cfg
 
 
-def m_step_cond(den, normalizer, targets_nAm, pop, diff_cfg, steps, lr, batch, seed):
-    """Fine-tune with per-sample population conditioning. Returns recent mean loss."""
+# --- passive bookkeeping: EMA shadow + best-per-branch snapshots ------------
+class _RefineEMA(EMA):
+    """`biodiff.train.EMA` (deepcopy shadow, lerp_ params, copy_ buffers) minus its warm-up ramp.
+
+    Training ramps the decay in from 0 so the average is not anchored to a
+    *random* init. Here the init is the trained base prior, so the decay is
+    constant from the first step; the base keeps weight decay**N_steps (0.20 for
+    0.999 and 4x400 steps), i.e. the EMA is a mild pull toward the base prior
+    plus an average over the last ~1/(1-decay) optimizer steps.
+    """
+
+    def __init__(self, model, decay):
+        super().__init__(model, decay)
+        self.n_updates = 0
+
+    @torch.no_grad()
+    def update(self, model, step=None):
+        for s, p in zip(self.shadow.parameters(), model.parameters()):
+            s.lerp_(p.detach(), 1 - self.decay)
+        for s, p in zip(self.shadow.buffers(), model.buffers()):
+            s.copy_(p)
+        self.n_updates += 1
+
+
+def _cpu_state(module):
+    """state_dict copied to host (snapshots must not hold VRAM)."""
+    # copy=True: on a CPU device .cpu() would alias the live parameters and later updates would overwrite the snapshot
+    return {k: v.detach().to("cpu", copy=True) for k, v in module.state_dict().items()}
+
+
+def _scalars(metrics):
+    return {k: v for k, v in metrics.items() if not k.startswith("_")}
+
+
+def _ckpt_payload(model_sd, normalizer, base_cfg, it, metrics, ema_sd=None, **extra):
+    """Checkpoint format shared by --save-ckpt, final.pt and best_{branch}.pt."""
+    ck = {"model": model_sd, "normalizer": normalizer.to_dict(), "config": base_cfg.to_dict(),
+          "n_populations": len(POP), "pop_map": POP, "iter": it, "metrics": _scalars(metrics)}
+    if ema_sd is not None:
+        ck["ema"] = ema_sd
+    ck.update(extra)
+    return ck
+
+
+def m_step_cond(den, normalizer, targets_nAm, pop, diff_cfg, steps, lr, batch, seed, ema=None):
+    """Fine-tune with per-sample population conditioning. Returns recent mean loss.
+
+    `ema` (optional) is updated after every optimizer step; it is a separate module
+    and never enters the loss or the optimizer, so it cannot alter the trajectory.
+    """
     den.train(); set_requires_grad(den, True)
     opt = torch.optim.AdamW(den.parameters(), lr=lr, weight_decay=0.0)
     s_norm = normalizer.forward(targets_nAm.detach())
@@ -151,6 +211,8 @@ def m_step_cond(den, normalizer, targets_nAm, pop, diff_cfg, steps, lr, batch, s
             loss = (weight * ((d - sb) ** 2).mean(dim=(1, 2))).mean()
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(den.parameters(), 1.0); opt.step()
+        if ema is not None:
+            ema.update(den)
         recent.append(float(loss.detach()))
     del opt, s_norm
     free_cuda()
@@ -216,7 +278,7 @@ def main() -> None:
     ap.add_argument("--n-refine", type=int, default=24, help="E-step windows PER corpus")
     ap.add_argument("--n-real", type=int, default=1024)
     ap.add_argument("--n-basepool", type=int, default=512)
-    ap.add_argument("--em-iters", type=int, default=4)
+    ap.add_argument("--em-iters", type=int, default=None, help="default 4 (1 under --smoke); explicit value wins")
     ap.add_argument("--dps-steps", type=int, default=32)
     ap.add_argument("--dps-batch", type=int, default=8)
     ap.add_argument("--dps-zeta", type=float, default=1.0)
@@ -230,12 +292,20 @@ def main() -> None:
     ap.add_argument("--out", default="runs/phase3/conditioned_refine.json")
     ap.add_argument("--save-ckpt", default="runs/phase3/conditioned_prior.pt",
                     help="persist the refined conditioned prior (for SDEdit etc.); '' to skip")
+    ap.add_argument("--save-best-dir", default=None,
+                    help="also write best_lemon.pt / best_hbn.pt (lowest {branch}_lsd over the trajectory, "
+                         "incl. iter 0) and final.pt into this dir; None = off")
+    ap.add_argument("--ema-decay", type=float, default=0.999,
+                    help="EMA shadow of the denoiser over M-step optimizer steps (evaluated once at the end, "
+                         "stored as 'ema' in the checkpoints); 0 disables")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.smoke:
         args.n_refine, args.n_real, args.n_basepool = 8, 256, 128
-        args.em_iters, args.dps_steps, args.m_steps, args.sample_n = 1, 24, 200, 64
+        args.dps_steps, args.m_steps, args.sample_n = 24, 200, 64
+    if args.em_iters is None:
+        args.em_iters = 1 if args.smoke else 4
 
     cfg = load_config(args.config)
     device = cfg.train.device
@@ -264,18 +334,32 @@ def main() -> None:
 
     den, normalizer, base_cfg = build_conditioned_denoiser(Path(args.ckpt), fwd_l, len(POP), device)
     report = {"config": vars(args), "union_rank": rank_u, "union_dark": fwd_l.n_parcels - rank_u, "traj": []}
+    # EMA shadow: a separate module on the same device (8 MB), touched only inside m_step_cond
+    # and evaluated once after the loop -- never the E-step / per-iteration eval.
+    ema = _RefineEMA(den, args.ema_decay) if args.ema_decay > 0 else None
+    best = {name: None for name in POP}  # per-branch CPU snapshot at the lowest {name}_lsd so far
 
-    def do_eval(seed):
-        return eval_cond(den, normalizer, ops, refs, P_obs, diff_cfg,
+    def do_eval(seed, model=den):
+        return eval_cond(model, normalizer, ops, refs, P_obs, diff_cfg,
                          args.sample_n, args.sample_batch, args.sample_steps, seed, device)
+
+    def track_best(it, metrics):
+        if not args.save_best_dir:
+            return
+        for name in POP:
+            lsd = metrics[f"{name}_lsd"]
+            if best[name] is None or lsd < best[name]["lsd"]:
+                best[name] = {"iter": it, "lsd": lsd, "metrics": metrics,
+                              "model": _cpu_state(den), "ema": _cpu_state(ema.shadow) if ema else None}
 
     t0 = time.time()
     base = do_eval(args.seed + 100)
     log.info("BASE (pop-conditioned, pre-refine): LEMON lsd %.3f amp %.2f | HBN lsd %.3f amp %.2f | dark L %.3f H %.3f  [%.0fs]",
              base["lemon_lsd"], base["lemon_amp"], base["hbn_lsd"], base["hbn_amp"],
              base["lemon_dark"], base["hbn_dark"], time.time() - t0)
-    report["base"] = {k: v for k, v in base.items() if not k.startswith("_")}
+    report["base"] = _scalars(base)
     report["traj"].append({"iter": 0, **report["base"]})
+    track_best(0, base)
     psd_curves = {"lemon": {"real": ref_l["psd_real_mean"], "base": base["_lemon_psd"]},
                   "hbn": {"real": ref_h["psd_real_mean"], "base": base["_hbn_psd"]}}
 
@@ -291,21 +375,52 @@ def main() -> None:
         del s_l, s_h
         # range-null: observable from posterior, dark frozen to the base pool
         targets = range_null_targets(s_post, s_base, P_obs)
-        m_loss = m_step_cond(den, normalizer, targets, pop, diff_cfg, args.m_steps, args.m_lr, args.m_batch, args.seed + 7 * it)
+        m_loss = m_step_cond(den, normalizer, targets, pop, diff_cfg, args.m_steps, args.m_lr, args.m_batch,
+                             args.seed + 7 * it, ema=ema)
         del s_post, targets
         free_cuda()
         m = do_eval(args.seed + 100)
-        report["traj"].append({"iter": it, "m_loss": m_loss, **{k: v for k, v in m.items() if not k.startswith("_")}})
+        report["traj"].append({"iter": it, "m_loss": m_loss, **_scalars(m)})
+        track_best(it, m)
         log.info("  iter %d: m_loss %.3f | LEMON lsd %.3f | HBN lsd %.3f | dark L %.3f H %.3f  [%.0fs]",
                  it, m_loss, m["lemon_lsd"], m["hbn_lsd"], m["lemon_dark"], m["hbn_dark"], time.time() - te)
     for name in ("lemon", "hbn"):
         psd_curves[name]["conditioned"] = m[f"_{name}_psd"]
 
+    # best iteration per branch (first minimum), from the trajectory itself so it is
+    # reported even when no snapshots were kept
+    report["best_iter"] = {}
+    for name in POP:
+        r = min(report["traj"], key=lambda t: t[f"{name}_lsd"])
+        report["best_iter"][name] = {"iter": r["iter"], "lsd": r[f"{name}_lsd"]}
+
+    # ONE extra eval of the EMA shadow, same seed as every other eval, after the loop
+    # (nothing downstream of the trajectory depends on it)
+    if ema is not None:
+        te = time.time()
+        em = do_eval(args.seed + 100, model=ema.shadow)
+        report["ema_final"] = {"iter": args.em_iters, "ema_decay": args.ema_decay, "n_updates": ema.n_updates, **_scalars(em)}
+        for name in ("lemon", "hbn"):
+            psd_curves[name]["ema"] = em[f"_{name}_psd"]
+        log.info("  EMA(%.4g, %d updates): LEMON lsd %.3f | HBN lsd %.3f | dark L %.3f H %.3f  [%.0fs]",
+                 args.ema_decay, ema.n_updates, em["lemon_lsd"], em["hbn_lsd"], em["lemon_dark"], em["hbn_dark"],
+                 time.time() - te)
+        free_cuda()
+
+    final_ck = _ckpt_payload(_cpu_state(den), normalizer, base_cfg, args.em_iters, m,
+                             ema_sd=_cpu_state(ema.shadow) if ema else None)
     if args.save_ckpt:
         ck = Path(args.save_ckpt); ck.parent.mkdir(parents=True, exist_ok=True)
-        torch.save({"model": den.state_dict(), "normalizer": normalizer.to_dict(),
-                    "config": base_cfg.to_dict(), "n_populations": len(POP), "pop_map": POP}, ck)
-        log.info("saved refined conditioned prior -> %s (pop_map %s)", ck, POP)
+        torch.save(final_ck, ck)
+        log.info("saved refined conditioned prior -> %s (pop_map %s%s)", ck, POP, ", +ema" if ema else "")
+    if args.save_best_dir:
+        bdir = Path(args.save_best_dir); bdir.mkdir(parents=True, exist_ok=True)
+        for name in POP:
+            b = best[name]
+            torch.save(_ckpt_payload(b["model"], normalizer, base_cfg, b["iter"], b["metrics"],
+                                     ema_sd=b["ema"], branch=name, lsd=b["lsd"]), bdir / f"best_{name}.pt")
+            log.info("saved best_%s.pt: iter %d, %s_lsd %.3f", name, b["iter"], name, b["lsd"])
+        torch.save(final_ck, bdir / "final.pt")
 
     out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w") as fp:
@@ -317,6 +432,7 @@ def main() -> None:
 
 def _verdict(report):
     base = report["base"]; fin = report["traj"][-1]
+    best = report.get("best_iter", {}); ema = report.get("ema_final")
     log.info("=" * 78)
     log.info("VERDICT: population conditioning should let BOTH corpora improve (unlike the ~flat joint-unconditional run).")
     for name in ("lemon", "hbn"):
@@ -324,22 +440,34 @@ def _verdict(report):
                  base[f"{name}_lsd"], fin[f"{name}_lsd"], fin[f"{name}_lsd"] - base[f"{name}_lsd"],
                  "closer" if fin[f"{name}_lsd"] < base[f"{name}_lsd"] else "worse",
                  base[f"{name}_dark"], fin[f"{name}_dark"], fin[f"{name}_dark"] - base[f"{name}_dark"])
+        if name in best or ema is not None:
+            parts = [f"raw final (iter {fin['iter']}) {fin[f'{name}_lsd']:.3f}"]
+            if name in best:
+                parts.append(f"best iter {best[name]['iter']} {best[name]['lsd']:.3f}")
+            if ema is not None:
+                parts.append(f"EMA final {ema[f'{name}_lsd']:.3f} (dark {ema[f'{name}_dark']:.3f})")
+            log.info("  %-6s   LSD: %s", "", " | ".join(parts))
 
 
 def _plot(report, f_ax, psd_curves, path):
-    colors = {"conditioned": "C2", "base": "0.5", "real": "k"}
+    colors = {"conditioned": "C2", "base": "0.5", "real": "k", "ema": "C3"}
     fig, axes = plt.subplots(1, 3, figsize=(17, 4.8))
     for ax, corpus in zip(axes[:2], ("lemon", "hbn")):
-        for name in ("real", "base", "conditioned"):
+        for name in ("real", "base", "conditioned", "ema"):
             if name in psd_curves[corpus]:
                 ax.semilogy(f_ax, psd_curves[corpus][name], color=colors[name], label=name,
-                            lw=2 if name == "real" else 1.3)
+                            lw=2 if name == "real" else 1.3, ls="--" if name == "ema" else "-")
         ax.set_xlim(0, 45); ax.set_xlabel("Hz"); ax.set_ylabel("normalized power")
         ax.set_title(f"{corpus.upper()} spectrum vs real"); ax.legend(fontsize=8)
     ax = axes[2]
     its = [r["iter"] for r in report["traj"]]
+    ema = report.get("ema_final"); best = report.get("best_iter", {})
     for name, c in (("lemon", "C0"), ("hbn", "C1")):
         ax.plot(its, [r[f"{name}_lsd"] for r in report["traj"]], "o-", color=c, label=f"{name} LSD")
+        if name in best:
+            ax.plot([best[name]["iter"]], [best[name]["lsd"]], "*", color=c, ms=14, mec="k", label=f"{name} best")
+        if ema is not None:
+            ax.plot([its[-1]], [ema[f"{name}_lsd"]], "x", color=c, ms=10, mew=2, label=f"{name} EMA final")
     ax.set_xlabel("EM iteration"); ax.set_ylabel("spectrum log-distance to real")
     ax.set_title("Both branches -> real?"); ax.legend(fontsize=8)
     fig.tight_layout(); fig.savefig(path, dpi=110); plt.close(fig)

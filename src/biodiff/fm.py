@@ -132,3 +132,94 @@ def channel_permute(x: np.ndarray, seed: int) -> np.ndarray:
     for i in range(len(x)):
         out[i] = x[i][rng.permutation(x.shape[1])]
     return out
+
+
+# --- alternative pretexts (scripts/26_pretext_compare.py) ------------------------------
+# Appended for the pretext comparison; nothing above is changed, so the masked-block
+# arms of scripts 22/23 keep their exact behaviour. Two pretexts on the same encoder:
+#   forecast     masked reconstruction whose mask is the FUTURE (one block, all channels)
+#   contrastive  SimCLR instance discrimination: two augmented views of a window must
+#                map closer to each other than to the other 2B-2 views in the batch
+
+
+def future_mask(shape: tuple[int, int, int], future_frac: float, device) -> torch.Tensor:
+    """(B, C, T) bool mask hiding the last `future_frac` of samples of EVERY channel.
+
+    The forecast pretext: with every channel hidden over the same block, nothing can be
+    filled in from other channels at the same time, so the encoder must extrapolate the
+    dynamics forward from the visible past instead of interpolating across the montage.
+    """
+    b, c, t = shape
+    n_future = int(round(future_frac * t))
+    m = torch.zeros(b, c, t, dtype=torch.bool, device=device)
+    if n_future > 0:
+        m[:, :, t - n_future:] = True
+    return m
+
+
+class ProjectionHead(nn.Module):
+    """2-layer MLP (in -> hidden -> out, ReLU) on top of ConvEncoder.embed() (SimCLR).
+
+    The contrastive loss is taken on the projection; the downstream probe reads the
+    embedding underneath, exactly as for the reconstruction pretexts.
+    """
+
+    def __init__(self, in_dim: int, hidden: int = 128, out_dim: int = 64):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(in_dim, hidden), nn.ReLU(), nn.Linear(hidden, out_dim))
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        return self.net(z)
+
+
+def nt_xent(z1: torch.Tensor, z2: torch.Tensor, temperature: float = 0.1) -> torch.Tensor:
+    """NT-Xent over the 2B views of a batch: z1[i] and z2[i] are the two views of window
+    i (positives); every other view in the batch is a negative. Cosine similarity /
+    temperature, self-similarity excluded, mean cross-entropy over the 2B anchors."""
+    b = z1.shape[0]
+    z = torch.nn.functional.normalize(torch.cat([z1, z2], 0), dim=1)
+    sim = z @ z.t() / temperature
+    sim = sim.masked_fill(torch.eye(2 * b, device=z.device, dtype=torch.bool), float("-inf"))
+    target = torch.cat([torch.arange(b, 2 * b), torch.arange(0, b)]).to(z.device)
+    return torch.nn.functional.cross_entropy(sim, target)
+
+
+def make_view_generators(seed: int, device) -> tuple[torch.Generator, ...]:
+    """One seeded generator per augmentation (shift, channel dropout, noise, scaling), so
+    each random stream is reproducible on its own and independent of the others."""
+    gens = []
+    for k in range(4):
+        g = torch.Generator(device=device)
+        g.manual_seed(int(seed) * 10 + 1 + k)
+        gens.append(g)
+    return tuple(gens)
+
+
+def augment_view(x: torch.Tensor, gens: tuple[torch.Generator, ...], shift_max: int = 125,
+                 chan_drop: float = 0.1, noise_frac: float = 0.1,
+                 scale_range: tuple[float, float] = (0.8, 1.2)) -> torch.Tensor:
+    """One random view of an rms-normalized batch (B, C, T):
+      * circular time shift, uniform in [-shift_max, shift_max] samples, per window;
+      * additive Gaussian noise with std = noise_frac * the window's RMS (of `x`);
+      * per-channel amplitude scaling, uniform in scale_range;
+      * channel dropout: exactly round(chan_drop * C) channels per window set to zero.
+    Dropout is applied LAST so a dropped channel is exactly zero in the view (noise or
+    scaling after it would turn "missing electrode" into "noisy electrode").
+    `gens` are the four generators from make_view_generators (shift, drop, noise, scale).
+    """
+    g_shift, g_drop, g_noise, g_scale = gens
+    b, c, t = x.shape
+    dev = x.device
+    shift = torch.randint(-shift_max, shift_max + 1, (b, 1, 1), generator=g_shift, device=dev)
+    idx = (torch.arange(t, device=dev).view(1, 1, t) - shift) % t  # v[..., j] = x[..., j - s]
+    v = torch.gather(x, 2, idx.expand(b, c, t))
+    rms = x.pow(2).mean(dim=(-2, -1), keepdim=True).sqrt()
+    v = v + noise_frac * rms * torch.randn(v.shape, generator=g_noise, device=dev)
+    lo, hi = scale_range
+    v = v * (lo + (hi - lo) * torch.rand(b, c, 1, generator=g_scale, device=dev))
+    n_drop = int(round(chan_drop * c))
+    if n_drop > 0:
+        order = torch.rand(b, c, generator=g_drop, device=dev).argsort(dim=1)
+        drop = torch.zeros(b, c, dtype=torch.bool, device=dev).scatter_(1, order[:, :n_drop], True)
+        v = v.masked_fill(drop[:, :, None], 0.0)
+    return v

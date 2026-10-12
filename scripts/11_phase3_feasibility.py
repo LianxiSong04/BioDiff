@@ -253,6 +253,15 @@ def main() -> None:
             "W_eig_median": float(np.median(w_eig)),
             "dims_below_0.01": int((w_eig < 0.01).sum()),
             "coverage_curve": curve,
+            # 3b: the dark-variance figure the commit message quotes (84.4% -> 14.5%)
+            "dark_variance_fraction": dark_var,
+            "single_64ch_null_variance_fraction": single_null_frac,
+            # 4: where the dark lives
+            "coverage_depth_corr": rho,
+            "least_observed_parcels": [
+                [cfg_name(fwd.parcel_names[i]), float(coverage[i]), float(depth_mm[i])]
+                for i in worst
+            ],
         },
         "budget": budget,
         "coverage_depth_corr": rho,
