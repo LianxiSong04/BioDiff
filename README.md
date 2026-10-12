@@ -1,24 +1,351 @@
-# BioDiff — Forward-Operator-Guided Diffusion for Paired Source–Scalp EEG
+# BioDiff: a diffusion prior over cortical sources behind a fixed lead field
 
-Phase 1 implementation of the concept note *"Forward-Operator-Guided Diffusion for
-Paired Source–Scalp EEG Generation"*.
+Diffusion as a learned corrector on a biophysical simulator. The repo started
+from the concept note *"Forward-Operator-Guided Diffusion for Paired
+Source-Scalp EEG Generation"*, whose bet was that `x = L s + eta` is linear and
+known, so only a prior over sources needs learning, and that one prior could
+both generate paired data and image sources from scalp. What survived that bet
+is stated below as the thesis, with each claim's status. The original Phase 1
+and 1b write-up is kept verbatim at the end as the record.
 
-The central bet: the map from cortical sources to scalp electrodes,
-`x = L·s + η`, is **linear and known**, so it does not need to be learned. That
-collapses the problem to learning one object — a diffusion prior over cortical
-source activity `p(s)` — with the fixed lead field `L` bridging it to scalp
-space in both directions:
+## Thesis
 
-- **Generate:** `s ~ p(s)` → `x = L·s + η` → emit paired `(s, x)` with exact
-  physical consistency and ground-truth labels.
-- **Image:** given real `x`, use `L` as the measurement operator to sample
-  `p(s | x)` by diffusion posterior sampling.
+BioDiff is diffusion as a learned corrector on a biophysical simulator. A
+diffusion prior over cortical sources is trained on a Jansen-Rit simulator
+behind a fixed, known lead field. It is refined on real scalp EEG only in the
+subspace the scalp can observe, with the rest pinned to the simulator. It is
+sampled by editing noised simulator sources rather than by sampling from noise.
+The simulator supplies focality and location. Real data supplies spectral shape
+where the operator can see it. The edit noise level sets how far a sample moves
+from the simulator.
 
-**Phase 1 scope** is the fully-simulated MVP: prove the core loop at low risk.
-Everything here is simulation; no real EEG is involved. See *Status* below for
-what is and isn't established.
+The original promise, source imaging `p(s|x)` from scalp, is a recorded negative
+on localization. The corrector measurably improves the realism of generated
+scalp EEG. It does not, so far, improve what that EEG is useful for: on the one
+real downstream test in the repo, random 1/f sources projected through the same
+lead field pretrain an encoder at least as well as any simulator arm, and
+refinement adds nothing at a fixed sampling path. Retraining the base prior on
+a simulator with a broadband source background fixes the aperiodic spectrum
+and reaches parity with the spectrum-matched control. Retraining it on a
+simulator whose alpha peak is also brought down to real levels goes further:
+sampled from noise, that prior matches the control on sex and beats both the
+control and real-data pretraining on age. The corrector adds nothing on top of
+it, and the edit path now costs accuracy.
 
-## Pipeline
+## What is fixed and what is learned
+
+Fixed: the lead field for each montage, the Jansen-Rit simulator, and the dark
+subspace of each operator. Learned: one diffusion prior over 448 parcels, with a
+per-population FiLM, updated only in the row space of the operators it has seen.
+Nothing is learned about the inverse.
+
+## Claims
+
+**1. A known operator makes the ill-posedness exact. Established with bounds.**
+It does not make imaging well-posed. The simulated source distribution has
+intrinsic dimension about 355 in 448 parcels, and every montage's rank is lower,
+so scalp data cannot identify the full prior. Twelve operators reach union row
+rank 380 of 448, and the common dark subspace is deep midline. The dark-variance
+figure is persisted and reproduces: one 64-channel operator leaves 84.4% of
+source variance unobserved, the 12-operator ensemble 14.5%. On real data the
+operator alone supplies topography: channel-correlation agreement with real
+scalp is 0.86 (LEMON) and 0.92 (HBN) for the base prior and is unchanged by
+refinement or editing. Bounds: the intrinsic dimension is inflated by the
+simulator's independent background oscillators, so the verdict is firm for
+montages up to 128 channels and marginal at 343.
+
+**2. Source imaging by diffusion posterior sampling. Negative.**
+DPS fits the data to the noise floor (relative residual 0.38) and still
+localizes near chance: detection AUC 0.570 vs chance 0.460 vs sLORETA 0.928 on
+15 windows, with sLORETA at 0.889 [0.875, 0.902] on 387. The cause is a diffuse
+prior (max/median parcel power 7.9 vs about 42 real). It is not plumbing and not
+capacity: the denoiser rebuilds a real focal source at relative error 0.001 but
+does not create one from noise. No sampler setting fixes it, and a retrain
+toward higher noise levels reached only 9.0. Given the location, the model
+builds the patch (hit@1 98.8% at w=1; focality recovers 61% of the gap at w=1
+and 89% at w=2), which is generation, not imaging. Bounds: posterior calibration
+was never measured; DPS was not retested after Phase 1b; the honest dispersion
+target is the oracle's 44 mm, not 0, because the linear PSF floor is 35 mm.
+
+**3. Generation by editing simulator starts. Established with bounds.**
+Noising a held-out simulator source to sigma_edit 6.8 and denoising with the
+base prior gives focality 36.5 (from noise 7.9; noise-only control 1.5), hit@1
+1.0, time-course correlation 0.96, relative diversity 0.86. At sigma_edit 2.3
+focality equals real (41.9) with diversity 0.40. The operating point used
+downstream is 4. Bounds: with the base prior the variation is simulator-manifold,
+not biology. The edit rewrites observable and dark components in proportion to
+their dimension, so it does not respect the range-null split. The corpus behind
+the in-simulation pretraining result in claim 6 was built by the earlier
+location-conditioned path with off-patch rescale, not by editing.
+
+**4. Refinement on real scalp in the observable subspace. Established with bounds.**
+Range-null EM: E-step by DPS on real scalp, M-step on
+`P_obs s_post + (I - P_obs) s_base`. In simulation it learns observable structure
+as well as unconstrained EM (correlation 0.51 to 0.66 for both) while holding
+dark RMS at the simulator pool level (3.56 to 3.60 vs pool 3.60); unconstrained
+EM sits 0.5 below the pool. On real adult EEG (LEMON, 111 subjects, rank 58,
+dark 390) it cuts scalp spectrum log-distance 3.23 to 2.41 and raises amplitude
+2.75 to 3.19 uV toward the real 3.79; naive EM reaches only 3.04 and shrinks its
+dark output 14%. The dark reference is now measured under each real operator:
+the simulator pool sits at 3.60 (LEMON), 3.27 (HBN), 2.98 (union), and the base
+prior's own samples at 3.19, 2.90, 2.64, about 12% below the simulator in both
+subspaces, a global amplitude deficit. The LEMON range-null endpoint of 3.69 is
+at the pool level, so the script's "+0.49 DRIFTS" label was convergence onto
+the M-step anchor, not erosion. Both naive arms end below both references, the
+collapse signature. Bounds: one seed, 48 windows. Neither arm closes observable
+amplitude in simulation. DPS can inject only what the denoiser can produce.
+
+**5a. Operator diversity. Established.**
+A child 128-channel montage (HBN, 136 subjects) adds a row space disjoint from
+LEMON's: union rank 185 = 58 + 127, dark 390 to 263.
+
+**5b. Population conditioning. Bounded.**
+A wider subspace is not a filled one. Joint range-null EM on both corpora is
+flat on the scalar spectral metric (LEMON 3.22 to 3.24, HBN 5.65 to 5.63)
+because adults at 3.8 uV and children at 10.3 uV conflict. Per-block population
+FiLM gives each corpus its own branch, but on the Phase 1 base the EM trajectory
+shows no stable gain: after four iterations LEMON sits at 3.31 (worse than base;
+best 3.09 at iteration 1) and HBN at 5.10 (best 4.98 at iteration 3); two more
+iterations swing to 2.59 / 6.45 and then 2.92 / 5.04. On the broadband base
+(claim 8) both branches descend together over four iterations with no swing.
+Three seeds (run 2026-10-10) size that swing: the four-iteration endpoints are
+LEMON 3.31 / 2.60 / 2.55 and HBN 5.10 / 6.37 / 6.62, so the branches end
+anti-correlated and the endpoint standard deviation (0.35 LEMON, 0.67 HBN)
+exceeds every single-run delta ever reported on this base. The best-per-branch
+snapshot is reproducible: LEMON best 2.75 +- 0.24 and HBN best 5.13 +- 0.20
+against bases 3.22 and 5.63, so the refinement does improve each population,
+but only if each branch is taken at its own best iteration. An EMA of the
+weights smooths LEMON (2.80, 2.72) and not HBN (5.82, 6.28). Bounds: 24 windows
+per corpus; the no-swing behaviour on the broadband base is one seed.
+
+**6. Utility: realism and transfer to real EEG. Established for realism, bounded for transfer.**
+Realism. With the refined conditioned prior as the edit denoiser, spectrum
+log-distance to real falls by 0.23 to 0.29 (LEMON) and 0.03 to 0.09 (HBN) at a
+cost of 4 to 8 focality points, and the HBN branch fails the focality gate at
+sigma_edit 6. Against real held-out subjects the aperiodic exponent error falls
+40% on LEMON (0.81 to 0.48) and 50% on HBN (0.67 to 0.33), and MMD over the
+real-vs-real null falls from 3127x to 2026x and from 2146x to 1927x.
+Transfer. In simulation, pretraining an encoder on the corpus beats scratch on a
+spatial task, 0.424 [0.395, 0.453] vs 0.336 [0.308, 0.366], with about 5x label
+efficiency; scrambling topography drops it to 0.203; the temporal task is at
+chance for every arm. On real HBN (3463 held-out windows from 21 subjects, 3
+pretraining seeds, 3 probe seeds, subject-level bootstrap CIs, run 2026-10-09)
+the arms score as follows, sex balanced accuracy / age Pearson r:
+
+| Pretraining corpus | Sex | Age r |
+|---|---|---|
+| scratch | 0.710 | 0.335 |
+| pink 1/f sources through L | 0.803 | 0.520 |
+| pink sources at the real exponent | 0.787 | 0.492 |
+| base prior from noise | 0.731 | 0.421 |
+| base prior, edit path | 0.756 | 0.444 |
+| refined prior, edit path (the corrector) | 0.745 | 0.435 |
+| base prior, spectrum tilted, no diffusion | 0.731 | 0.396 |
+| real HBN | 0.785 | 0.512 |
+
+Synthetic pretraining transfers: every synthetic arm beats scratch. The
+corrector does not add transfer: at a fixed edit path the refined prior is
+within noise of the base prior on both targets (sex -0.011 [-0.032, +0.003],
+age -0.009 [-0.070, +0.063]), the edit path itself adds +0.025 [+0.005, +0.043]
+on sex only, and the earlier +0.052 age gain (which compared arms differing in
+both prior and path, with window-level CIs) does not replicate (+0.015 [-0.034,
++0.099]). Subject-level CIs are about four times wider than the window-level
+ones the earlier runs reported. Bounds: one real dataset per population; 21
+held-out subjects.
+
+**7. Biophysics beyond the lead field. Negative with the Phase 1 and broadband simulators; positive on age with the alpha-tamed simulator (claim 9).**
+The cheap control wins. Random per-parcel 1/f sources projected through the
+same lead field, with no neural mass model, pretrain better than every Phase 1
+simulator arm on both targets (base minus pink: sex -0.072 [-0.118, -0.028],
+age -0.100 [-0.170, -0.034]) and match real pretraining. The encoder normalizes
+each window by one RMS scalar, so amplitude cannot explain this. The spectra
+can: the simulator arms carry an alpha peak 2 to 3 log10 units above the
+aperiodic line (real: 0.37) on a steep spectrum, so masked reconstruction is
+easy (loss 0.08 to 0.10) and teaches little, while broadband arms are hard
+(0.13 to 0.28) and transfer. With the broadband base of claim 8 the gap halves:
+base minus pink sex -0.038 [-0.077, -0.006], age -0.071 [-0.130, -0.030]; base
+minus exponent-matched pink is within noise on both. The verdict depends on the
+pretext task (`scripts/26_pretext_compare.py`, run 2026-10-11 and 12 on the
+same cached corpora and probes for all three simulators). Under a contrastive
+pretext tuned so its loss does not saturate (batch 256, temperature 0.5, 300
+epochs), real pretraining is the best arm on both targets (0.80 / 0.41), it
+beats the pink control on sex in every cache (+0.053 to +0.061, CIs above
+zero), and the simulator arms sit between the two, never below pink. Under a
+future-block forecast pretext with a horizon inside the decoder's receptive
+field, every arm transfers weakly (0.69 to 0.75 / 0.35 to 0.42) and no
+synthetic contrast clears zero. Masked reconstruction remains the pretext with
+the strongest transfer (real upper bound 0.785 / 0.512 against 0.80 / 0.41
+contrastive and 0.72 / 0.42 forecast), and it is the only pretext under which
+the pink control beats a simulator. The defensible statement is that the pink
+advantage is specific to masked reconstruction and to simulators with the
+alpha excess; the alpha-tamed simulator of claim 9 is never below the control
+under any pretext and beats it on age under masked reconstruction. Bounds: one
+encoder, one real dataset, and a first contrastive configuration (batch 64,
+temperature 0.1) that overfit its 1024 windows and is reported only as a
+cautionary comparison.
+
+**8. A less-lowpass base prior. Established for realism, parity for transfer.**
+Adding asynchronous 1/f background at the source level (fraction 0.3 of
+background power, exponent 1.5, calibrated so the clean projected scalp
+exponent is 1.81 against the real 1.78) and retraining for 6000 steps gives a
+base prior whose generated scalp exponent is 1.59 (real 1.62 LEMON, 1.76 HBN)
+against 2.43 before. MMD over null falls to the lowest values to date: base
+2581x / 2188x, corrector 1493x / 1851x. Refinement on it is monotone over four
+iterations for both populations (LEMON 4.26 to 3.90, HBN 10.04 to 9.61 on the
+scalar metric; that metric sits higher than on the Phase 1 base because it is
+dominated by the alpha-to-low-frequency balance, not the tail). Transfer
+improves (base 0.765 / 0.450 against 0.731 / 0.421) to parity with the
+exponent-matched control. Bounds: refinement now overshoots the exponent (1.82
+to 1.86); the alpha peak stays about 2 log10 units above the aperiodic line
+against 0.37 real, which is the remaining spectral mismatch; the validation loss
+floor rises (0.40 vs 0.13) because the background is unpredictable by design.
+Dark reference under the union operator: the broadband simulator pool sits at
+3.28 and the retrained prior's own samples at 2.87, again about 13% below its
+simulator; refinement moved dark RMS from 2.87 to 3.06 (LEMON branch) and 3.11
+(HBN branch), about halfway to the pool anchor, the same convergence seen on
+the Phase 1 base and not erosion.
+
+**9. An alpha-tamed base prior. Established on realism and on age transfer, one seed.**
+Why the simulated alpha peak is about 50 times too dominant was measured
+before it was changed (`scripts/27_alpha_diagnostic.py`): the background
+parcels are already mutually incoherent at alpha, an incoherent sum reproduces
+the scalp peak, and the excess is each Jansen-Rit background parcel's own
+alpha-over-aperiodic ratio. Neither a background gain nor a per-parcel phase
+jitter can change that, and the jitter's whole effect is a wrap-around
+artifact. The only lever is the broadband fraction, which has to reach about
+0.95 of background power; a background gain of 0.25 then restores patch
+dominance (`configs/phase5_alpha.yaml`: fraction 0.95, exponent 1.5, gain
+0.25; calibrated alpha peak +0.67 against the real +0.44, scalp exponent 1.68,
+focality 37). The retrained prior's generated scalp has alpha +0.63 (real
++0.37) and exponent 1.58. On the real downstream test, sampled from noise, it
+scores 0.804 / 0.551 against the pink control's 0.803 / 0.520, the
+exponent-matched control's 0.787 / 0.492, and real pretraining's 0.785 /
+0.512: tied on sex, above the exponent-matched control on age (+0.060 [+0.002,
++0.114]) and above real pretraining on age (+0.039 [+0.007, +0.093]). Realism:
+the refined prior sampled from noise lands at exponent 1.70 / 1.72 (real 1.62
+/ 1.76) with the alpha centre frequency matched, and the corrector reaches the
+lowest MMD to date (1396x / 1859x null). Bounds: one seed; the edit path now
+costs accuracy (-0.031 sex, -0.074 age against sampling from noise), and
+refinement adds nothing at a fixed path, so the corrector no longer earns its
+place on this test; the edit path draws its 1024 starts with replacement from
+about 400 held-out simulator windows, which limits its diversity; the
+background is now 95% shaped noise with a weak 11 Hz alpha (real 9 Hz), so the
+simulator's remaining contribution is the focal patches and the spatial
+structure of the lead field.
+
+## Experiments run on 2026-10-09 to 2026-10-12
+
+1. **Cheap non-biophysical control, plus a base-prior-edit arm and a
+   spectral-only arm**, in `scripts/23_b3_controls.py`. Outcome: claims 6 and 7.
+2. **References and seeds.** The Stage 0 dark-variance fractions are persisted
+   (`scripts/11`); the pool dark RMS under each real operator is measured
+   (`scripts/24_dark_reference.py`, claim 4); best-per-branch snapshots and an
+   EMA shadow were added to `scripts/18`. Refinement seeds 1 and 2 on the Phase
+   1 base: outcome in claim 5b (endpoints not reproducible, best-per-branch
+   snapshots are).
+3. **Less-lowpass base prior**, `configs/phase4_broadband.yaml` with the
+   calibration in `scripts/25_calibrate_broadband.py`. Outcome: claim 8.
+4. **Alpha-tamed base prior** (2026-10-11 to 12), diagnosis in
+   `scripts/27_alpha_diagnostic.py`, knobs in the simulator, setting in
+   `configs/phase5_alpha.yaml`. Outcome: claim 9.
+5. **Second and third pretext tasks** (2026-10-11), `scripts/26_pretext_compare.py`
+   on the cached corpora. Outcome: claim 7.
+
+## What is next
+
+- Replicate claim 9 with two more training seeds, and draw the edit-path starts
+  from the training split without replacement to remove the diversity confound.
+- Move the Jansen-Rit background operating point to a less resonant regime so
+  the alpha peak drops without burying it in a 95% noise floor, and move the
+  peak from 11 Hz to the real 9 Hz.
+- Fix the contrastive pretext (larger batch, stronger augmentation) so its
+  loss does not saturate, and judge the transfer verdict across pretexts again.
+- A same-population second montage (adult 128-channel resting data beside
+  LEMON) to test operator diversity without the adult/child confound.
+- Reopen imaging only if a retrained prior concentrates, against sLORETA 0.889
+  on 387 windows and 44 mm dispersion.
+
+## What the project does not claim
+
+Source imaging from real scalp, or any inverse competitive with sLORETA. That
+the full 448-dimensional prior can be learned from scalp. That the dark subspace
+is correct: only that range-null refinement pins it to the simulator pool by
+construction and measurably holds it there. Closure of the realism gap. Added
+biology from editing with the base prior. That the neural mass model adds
+pretraining utility beyond the lead field and a broadband spectrum on every
+target or pretext: it does on age, under masked reconstruction, with the
+alpha-tamed simulator, and nowhere else tested. That any Phase 3 delta on the Phase 1 base exceeds
+run-to-run variation. Any result on more than one real dataset per population.
+
+## Pipeline and scripts
+
+Results under `runs/` and corpora under `data/` are gitignored; every number in
+this file was read from those files between 2026-10-08 and 2026-10-12. Run everything with
+`uv run python scripts/<name>.py` from the repo root.
+
+| Script | Purpose | Result file |
+|---|---|---|
+| `01_simulate.py` | Build the forward operator and simulate the NMM source corpus | `data/sources-{train,val,test}.h5` |
+| `02_train.py` | Train the diffusion prior over source windows | `runs/{name}/ckpt.pt` |
+| `03_evaluate.py` | Phase 1 validation: realism, source recovery, head-model mismatch | `runs/phase1/report.json` |
+| `03b_loccond_eval.py` | Phase 1b location-conditioning diagnostic | `runs/phase1_loccond/loccond_report.json` |
+| `04a_concentration_gate.py` | Can lowering sigma_max concentrate the prior without a retrain? | `runs/phase1/concentration_gate.json` |
+| `04b_localization_ci.py` | Linear baselines with bootstrap CIs on 387 emitting windows | `runs/phase1/localization_ci.json` |
+| `04c_coherence_floor.py` | Operator PSF resolution floor | `runs/phase1/coherence_floor.json` |
+| `04d_denoiser_vs_sigma.py` | Where the denoiser stops holding focal structure | `runs/phase1/denoiser_vs_sigma.json` |
+| `04e_sampler_sweep.py` | Steps and churn sweep | `runs/phase1/sampler_sweep.json` |
+| `05a_gen_calibration.py` | G0: calibrate the conditional generator | `runs/phase1_loccond/g0_calibration.json` |
+| `05b_posthoc_rescale.py` | G0: close the background gap post hoc | `runs/phase1_loccond/g0_posthoc_rescale.json` |
+| `05c_montage_derisk.py` | G1 de-risk: alternate-montage lead fields | log only |
+| `06_generate_corpus.py` | G1: labeled multi-montage corpus (--sigma-edit selects the SDEdit path) | `data/corpus/g1.h5` |
+| `07_validate_corpus.py` | G2: corpus validation | `data/corpus/g2_validation.json` |
+| `08_make_downstream.py` | G3: simulated labeled downstream windows | `data/downstream_biosemi128.h5` |
+| `09_pretrain_fm.py` | G3: masked-reconstruction pretraining, one arm per call | `runs/g3/encoder_*.pt` |
+| `10_probe_eval.py` | G3: frozen linear probes with CIs | `data/g3_probe.json` |
+| `11_phase3_feasibility.py` | Phase 3 Stage 0: identifiability and operator diversity | `runs/phase3/stage0_feasibility.json` |
+| `12_phase3_dryrun.py` | Stage 2 dry-run: range-null EM on a simulated shift | `runs/phase3/stage2_dryrun.json` |
+| `13_lemon_ingest.py` | LEMON eyes-closed ingestion | `data/lemon_ec.h5` |
+| `14_lemon_realism.py` | Base prior vs real LEMON scalp | `runs/phase3/lemon_realism.json` |
+| `15_lemon_refine.py` | Range-null EM on real LEMON | `runs/phase3/lemon_refine.json` |
+| `16_hbn_ingest.py` | HBN resting-state ingestion | `data/hbn_rest.h5` |
+| `17_ensemble_refine.py` | Two-operator (LEMON + HBN) refinement | `runs/phase3/ensemble_refine.json` |
+| `18_conditioned_refine.py` | Population-conditioned refinement (per-block FiLM) | `runs/phase3/conditioned_refine*.json, conditioned_prior*.pt` |
+| `19_sdedit.py` | SDEdit from NMM starts: focality vs sigma_edit | `runs/phase3/sdedit.json` |
+| `20_sdedit_conditioned.py` | Corrector: SDEdit with the refined conditioned prior | `runs/phase3/sdedit_conditioned.json` |
+| `21_gen_benchmarks.py` | B1 scalp MMD and B2 aperiodic slope vs real | `runs/phase3/gen_benchmarks*.json` |
+| `22_downstream_real.py` | B3 transfer to real HBN sex and age | `runs/phase3/downstream_real.json` |
+| `23_b3_controls.py` | B3 with controls: pink-source, base-prior-edit, spectral-only arms, seeds, subject CIs | `runs/phase3/b3_controls.json` |
+| `24_dark_reference.py` | Pool and base-prior dark RMS under the real operators | `runs/phase3/dark_reference.json` |
+| `25_calibrate_broadband.py` | Sweep broadband fraction, floor exponent, background gain and jitter; report exponent, alpha peak, focality | `runs/phase4/broadband_calibration.json`, `alpha_calibration*.json` |
+| `26_pretext_compare.py` | Masked, contrastive and forecast pretexts on the cached B3 corpora, same probes and contrasts | `runs/phase4/pretext_compare.json`, `runs/phase5/pretext_*.json` |
+| `27_alpha_diagnostic.py` | Why the simulated alpha peak is too dominant: coherence, amplitude, or per-parcel resonance | `runs/phase4/alpha_diagnostic.json` |
+
+## Record: Phases 2 to 3 (July 22 to September 1, 2026)
+
+| Stage | Scripts | Finding |
+|---|---|---|
+| Phase 2 Stage 0 | 04a to 04e | No sampler setting concentrates the prior. The denoiser holds focality to sigma 10 and snaps diffuse at 20; sampling starts at 80. sLORETA AUC 0.889 [0.875, 0.902] on 387 windows; linear PSF floor 35 mm, oracle dispersion 44 mm. |
+| Concentration retrain | `configs/phase2_concentrate.yaml` | Raising p_mean moves the competence edge but not the samples (unconditional focality 7.9 to 9.0; conditional arm worse). Negative. |
+| G0 calibration | 05a, 05b | Guidance tunes the peak but background haze is pinned at 1.24x real at every weight. Off-patch rescale fixes it (1.25x to 1.00x, focality overlap 0.34 to 0.72). |
+| G1, G2 corpus | 06, 07 | 2000 windows across 5 montages, peak-in-patch 99.6%, 418 of 448 peak parcels. |
+| G3 downstream | 08 to 10 | Pretraining on the corpus beats scratch on a spatial task, 0.424 vs 0.336 (CIs disjoint); topography-scrambled ablation 0.203; temporal task at chance for every arm. |
+| Phase 3 Stage 0 | 11 | Intrinsic dimension about 355 exceeds every montage rank. A 12-operator ensemble reaches union rank 380; the dark subspace is deep midline. |
+| Stage 2 dry-run | 12 | Range-null EM holds dark RMS at the pool level while learning observable structure (0.51 to 0.66); naive EM sits 0.5 below the pool. Observable amplitude not closed by either. |
+| LEMON refinement | 13 to 15 | Spectrum log-distance 3.23 to 2.41, amplitude 2.75 to 3.19 uV toward real 3.79; naive EM shrinks its dark output 14%. One seed, 48 windows. |
+| Operator diversity | 16, 17 | Union rank 185 = 58 + 127 (disjoint); dark 390 to 263. Joint unconditional EM flat (adult 3.8 uV vs child 10.3 uV conflict). |
+| Population conditioning | 18 | Per-block FiLM. Four iterations: LEMON 3.22 to 3.31 (best 3.09 at iter 1), HBN 5.65 to 5.10 (best 4.98 at iter 3). Six iterations swing to 2.59 / 6.45 then 2.92 / 5.04. |
+| SDEdit | 19 | Focality 36.5 at sigma_edit 6.8 (from noise 7.9, noise-only control 1.5), hit@1 1.0, diversity 0.86. Usable band 2.3 to 6.8. |
+| Corrector | 20 | Refined conditioned prior as edit denoiser: LEMON LSD gain +0.23 to +0.29, HBN +0.03 to +0.09, focality kept to sigma_edit 4. |
+| Real benchmarks | 21, 22 | B1/B2: corrector MMD 2026x / 1927x null (base 3127x / 2146x), aperiodic error 0.81 to 0.48 and 0.67 to 0.33. B3 sex 0.659 / 0.758 / 0.749 / 0.792 and age r 0.353 / 0.418 / 0.470 / 0.523 (scratch / base / corrector / real). Six-iteration prior plateaus on the edit path. |
+| Thesis experiments (2026-10-09) | 23 to 25, 18 with seeds, `configs/phase4_broadband.yaml` | Pink 1/f sources through L pretrain better than every Phase 1 simulator arm (sex 0.803 vs 0.731, age r 0.520 vs 0.421; paired subject CIs exclude 0); refinement adds nothing at a fixed edit path. Broadband base prior: scalp exponent 1.59 (real 1.62/1.76), lowest MMD to date (corrector 1493x/1851x), monotone refinement, transfer at parity with the exponent-matched control. Dark reference: pool 3.60 vs prior 3.19 under LEMON; the "+0.49 DRIFTS" was convergence to the anchor. Seeds 1 and 2 on the Phase 1 base: endpoints swing (LEMON 3.31 / 2.60 / 2.55, HBN 5.10 / 6.37 / 6.62, sd 0.35 / 0.67), best-per-branch snapshots reproducible (LEMON 2.75 +- 0.24, HBN 5.13 +- 0.20). |
+| Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise: sex 0.804 / age 0.551 vs pink 0.803 / 0.520 and real 0.785 / 0.512; edit path now hurts; corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
+
+## Record: Phase 1 and 1b (July 2026), verbatim
+
+The text below is the original README, kept as written. Its "Status" and
+"next thing to try" sections are superseded by the thesis above.
+
+### Pipeline
 
 ```
 scripts/01_simulate.py    fsaverage head model -> lead field L
@@ -35,7 +362,7 @@ uv run python scripts/03_evaluate.py --config configs/phase1.yaml
 uv run python -m pytest tests/ -q
 ```
 
-## The pieces
+### The pieces
 
 | Module | Role |
 |---|---|
@@ -51,7 +378,7 @@ uv run python -m pytest tests/ -q
 | `inverse/baselines.py` | MNE / sLORETA linear inverses, as comparators. |
 | `evaluation/` | Localization, distributional realism. |
 
-## Key facts established while building
+### Key facts established while building
 
 These were **measured**, not assumed, and several contradict the obvious guess.
 
@@ -169,7 +496,7 @@ evaluation. Scalp-space metrics are structurally blind to this, and the
 focality gap is measured on generated samples directly — it does not depend on
 the validation curve at all.
 
-## Status
+### Status
 
 Phase 1 is a **de-risking exercise**, and its claims are correspondingly narrow:
 
@@ -193,7 +520,7 @@ Phase 1 is a **de-risking exercise**, and its claims are correspondingly narrow:
   inverse structurally cannot offer — a calibrated posterior over `p(s|x)` when
   385 of 448 source dimensions are unconstrained by the data.
 
-### Measured results (6000-step prior, `runs/phase1/report.json`)
+#### Measured results (6000-step prior, `runs/phase1/report.json`)
 
 Source recovery, matched head model, scored against `effective_active_mask`
 (n=15 windows with an emitting source):
@@ -214,7 +541,7 @@ says why: theta 0.073 vs 0.238, alpha 0.792 vs 0.582. Too little theta and too
 much alpha is the *same* defect seen from scalp space, because the ~4 Hz
 spike-wave lives in the focal patches the prior under-generates.
 
-### What Phase 1 has and hasn't shown
+#### What Phase 1 has and hasn't shown
 
 **Shown.** The loop closes and every piece is verified end-to-end: a fixed lead
 field, an NMM corpus with ground truth, a trained source prior, generation
@@ -253,7 +580,7 @@ item 1 is what produced the correction.
 
 ---
 
-## Phase 1b — the location-conditioning diagnostic
+### Phase 1b — the location-conditioning diagnostic
 
     uv run python scripts/02_train.py  --config configs/phase1_loccond.yaml
     uv run python scripts/03b_loccond_eval.py --config configs/phase1_loccond.yaml \
@@ -273,7 +600,7 @@ weights* serve as their own unconditional baseline, which removes the
 
 Cost matched the baseline: 1.95 M params (vs 1.86 M), 1.64 s/step, 7.07 GB peak.
 
-### Result: outcome A (`runs/phase1_loccond/loccond_report.json`)
+#### Result: outcome A (`runs/phase1_loccond/loccond_report.json`)
 
 Focality of generated sources, n=256 (guidance arms n=64); real target 41.9:
 
@@ -298,7 +625,7 @@ finding reasserting itself — a too-focal and a correct source pass through the
 same `L` — and it means over-sharpening must be judged against real *focality*,
 never against MMD. On that basis w=2 is the sweet spot and w=4 overshoots.
 
-### What the trajectory shows (and corrects)
+#### What the trajectory shows (and corrects)
 
 `focality` along the reverse trajectory peaks at σ≈26 and then falls ~3.6×,
 which looks like the sampler losing the source. Logging the ratio's numerator
@@ -326,7 +653,7 @@ high-amplitude parcels targets a patch that under-generates, and given the
 location the patch does not under-generate. The residual is background
 over-generation, a different and smaller target.
 
-### Caveats
+#### Caveats
 
 * Outcome A says CFG/schedule *can* restore focality; it does not show DPS
   clearing sLORETA's AUC 0.928. That is the next measurement, and it is not run
