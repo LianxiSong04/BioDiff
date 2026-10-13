@@ -28,9 +28,10 @@ refinement adds nothing at a fixed sampling path. Retraining the base prior on
 a simulator with a broadband source background fixes the aperiodic spectrum
 and reaches parity with the spectrum-matched control. Retraining it on a
 simulator whose alpha peak is also brought down to real levels goes further:
-sampled from noise, that prior matches the control on sex and beats both the
-control and real-data pretraining on age. The corrector adds nothing on top of
-it, and the edit path now costs accuracy.
+sampled from noise, that prior reaches parity with the control and with
+real-data pretraining on both targets across three training seeds, the first
+simulator arm to do so. The corrector adds nothing on top of it, and the edit
+path costs accuracy on sex in two of three seeds.
 
 ## What is fixed and what is learned
 
@@ -153,7 +154,7 @@ both prior and path, with window-level CIs) does not replicate (+0.015 [-0.034,
 ones the earlier runs reported. Bounds: one real dataset per population; 21
 held-out subjects.
 
-**7. Biophysics beyond the lead field. Negative with the Phase 1 and broadband simulators; positive on age with the alpha-tamed simulator (claim 9).**
+**7. Biophysics beyond the lead field. Negative with the Phase 1 and broadband simulators; parity with the alpha-tamed simulator (claim 9).**
 The cheap control wins. Random per-parcel 1/f sources projected through the
 same lead field, with no neural mass model, pretrain better than every Phase 1
 simulator arm on both targets (base minus pink: sex -0.072 [-0.118, -0.028],
@@ -179,7 +180,7 @@ contrastive and 0.72 / 0.42 forecast), and it is the only pretext under which
 the pink control beats a simulator. The defensible statement is that the pink
 advantage is specific to masked reconstruction and to simulators with the
 alpha excess; the alpha-tamed simulator of claim 9 is never below the control
-under any pretext and beats it on age under masked reconstruction. Bounds: one
+under any pretext and ties it under masked reconstruction across three seeds. Bounds: one
 encoder, one real dataset, and a first contrastive configuration (batch 64,
 temperature 0.1) that overfit its 1024 windows and is reported only as a
 cautionary comparison.
@@ -205,7 +206,7 @@ simulator; refinement moved dark RMS from 2.87 to 3.06 (LEMON branch) and 3.11
 (HBN branch), about halfway to the pool anchor, the same convergence seen on
 the Phase 1 base and not erosion.
 
-**9. An alpha-tamed base prior. Established on realism and on age transfer, one seed.**
+**9. An alpha-tamed base prior. Established on realism; parity on transfer, three seeds.**
 Why the simulated alpha peak is about 50 times too dominant was measured
 before it was changed (`scripts/27_alpha_diagnostic.py`): the background
 parcels are already mutually incoherent at alpha, an incoherent sum reproduces
@@ -217,17 +218,21 @@ artifact. The only lever is the broadband fraction, which has to reach about
 dominance (`configs/phase5_alpha.yaml`: fraction 0.95, exponent 1.5, gain
 0.25; calibrated alpha peak +0.67 against the real +0.44, scalp exponent 1.68,
 focality 37). The retrained prior's generated scalp has alpha +0.63 (real
-+0.37) and exponent 1.58. On the real downstream test, sampled from noise, it
-scores 0.804 / 0.551 against the pink control's 0.803 / 0.520, the
-exponent-matched control's 0.787 / 0.492, and real pretraining's 0.785 /
-0.512: tied on sex, above the exponent-matched control on age (+0.060 [+0.002,
-+0.114]) and above real pretraining on age (+0.039 [+0.007, +0.093]). Realism:
++0.37) and exponent 1.58. On the real downstream test, sampled from noise, three training seeds score
+0.804 / 0.551, 0.782 / 0.500 and 0.804 / 0.501 (mean 0.797 / 0.517, seed sd
+0.011 / 0.024) against the pink control's 0.803 / 0.520, the exponent-matched
+control's 0.787 / 0.492, and real pretraining's 0.785 / 0.512. Every paired
+contrast against the controls and against real pretraining includes zero in
+two of the three seeds; the first seed's age advantage (+0.060 over the
+exponent-matched control, +0.039 over real pretraining) did not replicate. The
+generated corpora of the three seeds have alpha +0.61 to +0.63 and exponents
+1.58 to 1.73. Realism:
 the refined prior sampled from noise lands at exponent 1.70 / 1.72 (real 1.62
 / 1.76) with the alpha centre frequency matched, and the corrector reaches the
-lowest MMD to date (1396x / 1859x null). Bounds: one seed; the edit path now
-costs accuracy (-0.031 sex, -0.074 age against sampling from noise), and
-refinement adds nothing at a fixed path, so the corrector no longer earns its
-place on this test; the edit path draws its 1024 starts with replacement from
+lowest MMD to date (1396x / 1859x null). Bounds: the edit path costs accuracy on sex
+in two of three seeds (-0.031 and -0.027, CIs below zero) and its age penalty
+appeared in one seed only; refinement adds nothing at a fixed path, so the
+corrector no longer earns its place on this test; the edit path draws its 1024 starts with replacement from
 about 400 held-out simulator windows, which limits its diversity; the
 background is now 95% shaped noise with a weak 11 Hz alpha (real 9 Hz), so the
 simulator's remaining contribution is the focal patches and the spatial
@@ -253,8 +258,9 @@ structure of the lead field.
 
 ## What is next
 
-- Replicate claim 9 with two more training seeds, and draw the edit-path starts
-  from the training split without replacement to remove the diversity confound.
+- Done 2026-10-12: two more training seeds put claim 9 at parity with the
+  control, not above it. Next, draw the edit-path starts from the training
+  split without replacement to remove the diversity confound.
 - Move the Jansen-Rit background operating point to a less resonant regime so
   the alpha peak drops without burying it in a 95% noise floor, and move the
   peak from 11 Hz to the real 9 Hz.
@@ -272,9 +278,9 @@ the full 448-dimensional prior can be learned from scalp. That the dark subspace
 is correct: only that range-null refinement pins it to the simulator pool by
 construction and measurably holds it there. Closure of the realism gap. Added
 biology from editing with the base prior. That the neural mass model adds
-pretraining utility beyond the lead field and a broadband spectrum on every
-target or pretext: it does on age, under masked reconstruction, with the
-alpha-tamed simulator, and nowhere else tested. That any Phase 3 delta on the Phase 1 base exceeds
+pretraining utility beyond the lead field and a broadband spectrum: with the
+alpha-tamed simulator it reaches parity with that control and with real-data
+pretraining across three seeds, and nowhere exceeds them. That any Phase 3 delta on the Phase 1 base exceeds
 run-to-run variation. Any result on more than one real dataset per population.
 
 ## Pipeline and scripts
@@ -338,7 +344,7 @@ this file was read from those files between 2026-10-08 and 2026-10-12. Run every
 | Corrector | 20 | Refined conditioned prior as edit denoiser: LEMON LSD gain +0.23 to +0.29, HBN +0.03 to +0.09, focality kept to sigma_edit 4. |
 | Real benchmarks | 21, 22 | B1/B2: corrector MMD 2026x / 1927x null (base 3127x / 2146x), aperiodic error 0.81 to 0.48 and 0.67 to 0.33. B3 sex 0.659 / 0.758 / 0.749 / 0.792 and age r 0.353 / 0.418 / 0.470 / 0.523 (scratch / base / corrector / real). Six-iteration prior plateaus on the edit path. |
 | Thesis experiments (2026-10-09) | 23 to 25, 18 with seeds, `configs/phase4_broadband.yaml` | Pink 1/f sources through L pretrain better than every Phase 1 simulator arm (sex 0.803 vs 0.731, age r 0.520 vs 0.421; paired subject CIs exclude 0); refinement adds nothing at a fixed edit path. Broadband base prior: scalp exponent 1.59 (real 1.62/1.76), lowest MMD to date (corrector 1493x/1851x), monotone refinement, transfer at parity with the exponent-matched control. Dark reference: pool 3.60 vs prior 3.19 under LEMON; the "+0.49 DRIFTS" was convergence to the anchor. Seeds 1 and 2 on the Phase 1 base: endpoints swing (LEMON 3.31 / 2.60 / 2.55, HBN 5.10 / 6.37 / 6.62, sd 0.35 / 0.67), best-per-branch snapshots reproducible (LEMON 2.75 +- 0.24, HBN 5.13 +- 0.20). |
-| Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise: sex 0.804 / age 0.551 vs pink 0.803 / 0.520 and real 0.785 / 0.512; edit path now hurts; corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
+| Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise, three seeds: sex 0.797 +- 0.011 / age 0.517 +- 0.024 vs pink 0.803 / 0.520 and real 0.785 / 0.512 (parity; the seed-0 age win did not replicate); edit path costs sex accuracy in two of three seeds; corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
 
 ## Record: Phase 1 and 1b (July 2026), verbatim
 

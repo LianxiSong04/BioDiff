@@ -414,9 +414,19 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--cache", default="data/phase3/b3_corpora.h5")
     ap.add_argument("--regen", action="store_true", help="ignore the cache and regenerate every corpus")
+    ap.add_argument("--skip-arms", nargs="*", default=[],
+                    help="arms to leave out entirely, e.g. cond_sdedit when no refined prior exists for this base")
     ap.add_argument("--out", default="runs/phase3/b3_controls.json")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
+    if args.skip_arms:
+        global ARM_ORDER, CORPUS_ARMS, CONTRASTS
+        unknown = [s for s in args.skip_arms if s not in ARM_ORDER or s == "scratch"]
+        if unknown:
+            raise SystemExit(f"--skip-arms: cannot skip {unknown}; choose from {ARM_ORDER[1:]}")
+        ARM_ORDER = [a for a in ARM_ORDER if a not in args.skip_arms]
+        CORPUS_ARMS = ARM_ORDER[1:]
+        CONTRASTS = [(a, b) for a, b in CONTRASTS if a in ARM_ORDER and b in ARM_ORDER]
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.smoke:  # shrink everything the user did not set explicitly
         smoke = {"n_pretrain": 64, "n_probe_train": 256, "epochs": 5, "gen_steps": 8, "n_boot": 100,
@@ -542,8 +552,10 @@ def main() -> None:
         derived_out.update(sdedit_start_idx=int(si), sdedit_sigma_start=float(ss))
         log.info("generated cond_sdedit (pop=hbn, sigma_edit %.2f) [%.0fs]", args.sigma_edit, made("cond_sdedit", t0))
         del cond_den; free_cuda()
-    else:
+    elif "cond_sdedit" in CORPUS_ARMS:
         pop_map = torch.load(Path(args.cond_ckpt), map_location="cpu", weights_only=False)["pop_map"]
+    else:
+        pop_map = None  # refined-prior arm skipped: no conditioned checkpoint is read
     # spectral_only: base_synth tilted to the real exponent by a fixed filter (no network)
     e_base = corpus_stats(corpora["base_synth"], fs)["exponent"]
     tilt_delta = (e_base - e_real) / 2.0
@@ -704,12 +716,12 @@ def _verdict(report):
     # (b) sampling path
     sb, gb = tags("base_sdedit-base_synth")
     for task, t in (("sex", sb), ("age", gb)):
-        word = {">0": "YES, SDEdit-from-NMM helps", "<0": "YES, but SDEdit-from-NMM HURTS", "~0": "NO (CI includes 0)"}[t]
+        word = {">0": "YES, SDEdit-from-NMM helps", "<0": "YES, but SDEdit-from-NMM HURTS", "~0": "NO (CI includes 0)"}.get(t, "n/a (arm skipped)")
         log.info("(b) sampling path matters on %s (base_sdedit vs base_synth): %s", task, word)
     # (c) refinement at a fixed path
     sc, gc = tags("cond_sdedit-base_sdedit")
     for task, t in (("sex", sc), ("age", gc)):
-        word = {">0": "YES, refinement helps", "<0": "YES, but refinement HURTS", "~0": "NO (CI includes 0)"}[t]
+        word = {">0": "YES, refinement helps", "<0": "YES, but refinement HURTS", "~0": "NO (CI includes 0)"}.get(t, "n/a (arm skipped)")
         log.info("(c) refinement matters at fixed path on %s (cond_sdedit vs base_sdedit): %s", task, word)
     # (d) is diffusion needed for the spectral (age) gain?
     _, g_so = tags("spectral_only-base_synth"); _, g_cs = tags("cond_sdedit-base_synth"); _, g_d = tags("cond_sdedit-spectral_only")
@@ -722,8 +734,8 @@ def _verdict(report):
     else:
         word = f"MIXED (spectral_only-base {g_so}, cond_sdedit-base {g_cs}, cond_sdedit-spectral_only {g_d})"
     log.info("(d) diffusion needed for the spectral gain (age): %s", word)
-    log.info("    age r: base_synth %.3f | spectral_only %.3f | cond_sdedit %.3f | real_pretrain %.3f",
-             a["base_synth"]["age_r"], a["spectral_only"]["age_r"], a["cond_sdedit"]["age_r"], a["real_pretrain"]["age_r"])
+    log.info("    age r: %s", " | ".join(f"{k} {a[k]['age_r']:.3f}" for k in
+                                        ("base_synth", "spectral_only", "cond_sdedit", "real_pretrain") if k in a))
 
 
 def _plot(report, path):
