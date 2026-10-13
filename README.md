@@ -229,11 +229,12 @@ generated corpora of the three seeds have alpha +0.61 to +0.63 and exponents
 1.58 to 1.73. Realism:
 the refined prior sampled from noise lands at exponent 1.70 / 1.72 (real 1.62
 / 1.76) with the alpha centre frequency matched, and the corrector reaches the
-lowest MMD to date (1396x / 1859x null). Bounds: the edit path costs accuracy on sex
-in two of three seeds (-0.031 and -0.027, CIs below zero) and its age penalty
-appeared in one seed only; refinement adds nothing at a fixed path, so the
-corrector no longer earns its place on this test; the edit path draws its 1024 starts with replacement from
-about 400 held-out simulator windows, which limits its diversity; the
+lowest MMD to date (1396x / 1859x null). Bounds: with starting windows drawn with replacement from about 400 held-out
+simulator windows, the edit path cost sex accuracy in two of three seeds; with
+1024 distinct starts from the training split (run 2026-10-13) it is within
+noise of sampling from noise on age in all three seeds and on sex in two, with
+a residual -0.022 [-0.044, -0.005] on sex in seed 0; refinement adds nothing at a fixed path, so the
+corrector no longer earns its place on this test; the
 background is now 95% shaped noise with a weak 11 Hz alpha (real 9 Hz), so the
 simulator's remaining contribution is the focal patches and the spatial
 structure of the lead field.
@@ -258,9 +259,10 @@ structure of the lead field.
 
 ## What is next
 
-- Done 2026-10-12: two more training seeds put claim 9 at parity with the
-  control, not above it. Next, draw the edit-path starts from the training
-  split without replacement to remove the diversity confound.
+- Done 2026-10-12 and 13: two more training seeds put claim 9 at parity with
+  the control, not above it; drawing the edit-path starts from the training
+  split without replacement removes the edit path's age penalty and most of
+  its sex penalty.
 - Move the Jansen-Rit background operating point to a less resonant regime so
   the alpha peak drops without burying it in a 95% noise floor, and move the
   peak from 11 Hz to the real 9 Hz.
@@ -344,7 +346,7 @@ this file was read from those files between 2026-10-08 and 2026-10-12. Run every
 | Corrector | 20 | Refined conditioned prior as edit denoiser: LEMON LSD gain +0.23 to +0.29, HBN +0.03 to +0.09, focality kept to sigma_edit 4. |
 | Real benchmarks | 21, 22 | B1/B2: corrector MMD 2026x / 1927x null (base 3127x / 2146x), aperiodic error 0.81 to 0.48 and 0.67 to 0.33. B3 sex 0.659 / 0.758 / 0.749 / 0.792 and age r 0.353 / 0.418 / 0.470 / 0.523 (scratch / base / corrector / real). Six-iteration prior plateaus on the edit path. |
 | Thesis experiments (2026-10-09) | 23 to 25, 18 with seeds, `configs/phase4_broadband.yaml` | Pink 1/f sources through L pretrain better than every Phase 1 simulator arm (sex 0.803 vs 0.731, age r 0.520 vs 0.421; paired subject CIs exclude 0); refinement adds nothing at a fixed edit path. Broadband base prior: scalp exponent 1.59 (real 1.62/1.76), lowest MMD to date (corrector 1493x/1851x), monotone refinement, transfer at parity with the exponent-matched control. Dark reference: pool 3.60 vs prior 3.19 under LEMON; the "+0.49 DRIFTS" was convergence to the anchor. Seeds 1 and 2 on the Phase 1 base: endpoints swing (LEMON 3.31 / 2.60 / 2.55, HBN 5.10 / 6.37 / 6.62, sd 0.35 / 0.67), best-per-branch snapshots reproducible (LEMON 2.75 +- 0.24, HBN 5.13 +- 0.20). |
-| Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise, three seeds: sex 0.797 +- 0.011 / age 0.517 +- 0.024 vs pink 0.803 / 0.520 and real 0.785 / 0.512 (parity; the seed-0 age win did not replicate); edit path costs sex accuracy in two of three seeds; corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
+| Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise, three seeds: sex 0.797 +- 0.011 / age 0.517 +- 0.024 vs pink 0.803 / 0.520 and real 0.785 / 0.512 (parity; the seed-0 age win did not replicate); edit path costs sex accuracy in two of three seeds with repeated test-split starts, within noise with distinct train-split starts (seed-0 sex -0.022 remains); corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
 
 ## Record: Phase 1 and 1b (July 2026), verbatim
 

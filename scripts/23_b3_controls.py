@@ -89,7 +89,8 @@ CONTRASTS = [  # (A, B) -> A - B, paired on shared bootstrap draws
     ("spectral_only", "base_synth"), ("real_pretrain", "base_synth"),
     ("cond_sdedit", "spectral_only"),  # extra: needed to read (d) directly
 ]
-CACHE_KEYS = ("n_pretrain", "sigma_edit", "gen_steps", "seed", "base_ckpt", "cond_ckpt", "pink_exponent", "hbn")
+CACHE_KEYS = ("n_pretrain", "sigma_edit", "gen_steps", "seed", "base_ckpt", "cond_ckpt", "pink_exponent", "hbn",
+              "init_split", "init_replace")
 PEAK_BANDS = {"theta": (4.0, 7.0), "alpha": (8.0, 13.0), "beta": (15.0, 30.0)}
 F_REF = 10.0  # tilt pivot (Hz): the spectral_only tilt leaves alpha power untouched
 
@@ -269,6 +270,37 @@ def pink_scalp(fwd, n, n_t, exponent, amp_target, rng, chunk=64):
     return out
 
 
+def draw_nmm_inits(path: Path, n: int, rng, replace_policy: str, cached_idx=None, chunk: int = 512):
+    """Effective-active simulator windows as SDEdit starts -> (indices, sources, n_effective, replaced).
+
+    'test' with replace_policy 'auto' reproduces scripts/22: the 512-window split holds ~400
+    effective-active windows, so 1024 starts are drawn WITH replacement (~2.5 copies each), which
+    limits the edit arms' diversity. 'train' holds ~7k, so every start is a distinct window. The
+    split is read in chunks; the effective-active test is per window (its own background median),
+    so chunking is exact. A cached index set (from an earlier run of the same cache) wins over a
+    fresh draw, as before, because it made the cached arms.
+    """
+    with h5py.File(path, "r") as f:
+        n_win = f["s"].shape[0]
+        amask = f["active_mask"][:].astype(bool)
+        keep = []
+        for s0 in range(0, n_win, chunk):
+            s = f["s"][s0:s0 + chunk].astype(np.float32)
+            keep.append(s0 + np.flatnonzero(effective_active_mask(s, amask[s0:s0 + chunk]).any(1)))
+        keep = np.concatenate(keep)
+        replace = (len(keep) < n) if replace_policy == "auto" else False
+        if not replace and len(keep) < n:
+            raise SystemExit(f"{path}: {len(keep)} effective-active windows < {n} starts and --init-replace never")
+        idx = np.sort(rng.choice(keep, size=n, replace=replace))
+        if cached_idx is not None:
+            if not np.array_equal(cached_idx, idx):
+                log.warning("cached nmm_idx differs from this run's draw; using the CACHED inits (they made the cached arms)")
+            idx = np.asarray(cached_idx, dtype=np.int64)
+        uniq, pos = np.unique(idx, return_inverse=True)
+        s_sel = f["s"][uniq].astype(np.float32)  # h5py fancy indexing needs sorted unique indices
+    return idx, s_sel[pos], int(len(keep)), bool(replace)
+
+
 def _retry_oom(fn, what, wait=60):
     """The GPU may be shared: on CUDA OOM free the cache, wait, retry exactly once."""
     try:
@@ -416,6 +448,12 @@ def main() -> None:
     ap.add_argument("--regen", action="store_true", help="ignore the cache and regenerate every corpus")
     ap.add_argument("--skip-arms", nargs="*", default=[],
                     help="arms to leave out entirely, e.g. cond_sdedit when no refined prior exists for this base")
+    ap.add_argument("--init-split", choices=["test", "train"], default="test",
+                    help="simulator split that supplies the SDEdit starting windows: test = as scripts/22 (512 "
+                         "windows, ~400 effective-active, so 1024 starts repeat), train = 8192 windows (distinct starts)")
+    ap.add_argument("--init-replace", choices=["auto", "never"], default="auto",
+                    help="auto = draw with replacement only when the split has fewer effective-active windows than "
+                         "--n-pretrain (scripts/22 behaviour); never = refuse instead")
     ap.add_argument("--out", default="runs/phase3/b3_controls.json")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
@@ -445,6 +483,7 @@ def main() -> None:
     # --- corpus cache: which arms are already there? -------------------------------
     cache_path = Path(args.cache)
     want = {"n_pretrain": int(args.n_pretrain), "sigma_edit": float(args.sigma_edit), "hbn": str(args.hbn),
+            "init_split": str(args.init_split), "init_replace": str(args.init_replace),
             "gen_steps": int(args.gen_steps), "seed": int(args.seed), "base_ckpt": str(args.base_ckpt),
             "cond_ckpt": str(args.cond_ckpt), "pink_exponent": float(args.pink_exponent)}
     corpora, nmm_cached, derived, cache_valid = read_cache(cache_path, want, args.regen)
@@ -477,17 +516,14 @@ def main() -> None:
              len(np.unique(subj_va)), float(age_va.min()), float(age_va.max()), float(age_va.mean()))
     timings["load_real_s"] = time.time() - t0
 
-    # --- NMM inits (effective-active held-out windows, drawn as script 22) ----------
-    with h5py.File(cfg.paths.data_dir / "sources-test.h5", "r") as f:
-        s_all = f["s"][:].astype(np.float32); amask = f["active_mask"][:].astype(bool)
-    keep = np.flatnonzero(effective_active_mask(s_all, amask).any(1))
-    nmm_idx = np.sort(rng.choice(keep, size=args.n_pretrain, replace=len(keep) < args.n_pretrain))
-    if nmm_cached is not None:
-        if not np.array_equal(nmm_cached, nmm_idx):
-            log.warning("cached nmm_idx differs from this run's draw; using the CACHED inits (they made the cached arms)")
-        nmm_idx = nmm_cached
-    s_nmm = s_all[nmm_idx]
-    del s_all
+    # --- NMM inits (effective-active simulator windows as SDEdit starts) --------------
+    init_path = cfg.paths.data_dir / f"sources-{args.init_split}.h5"
+    nmm_idx, s_nmm, n_keep, replaced = draw_nmm_inits(init_path, args.n_pretrain, rng, args.init_replace,
+                                                       cached_idx=nmm_cached)
+    init_info = {"split": args.init_split, "path": str(init_path), "n_effective_active": int(n_keep),
+                 "with_replacement": bool(replaced), "n_distinct": int(len(np.unique(nmm_idx)))}
+    log.info("SDEdit starts: %d windows from %s (%d effective-active, %s replacement, %d distinct)",
+             len(nmm_idx), init_path.name, n_keep, "WITH" if replaced else "without", init_info["n_distinct"])
 
     # --- corpora: load from cache or generate (every synthetic arm -> HBN scalp uV) --
     # Each arm is written to the cache the moment it exists (CorpusCache.put), so a run
@@ -665,7 +701,7 @@ def main() -> None:
         "corpus_stats": stats,
         "cache": {"path": str(cache_path), "loaded": [a for a in CORPUS_ARMS if a not in new_arms],
                   "generated": new_arms, "nmm_idx": [int(i) for i in nmm_idx]},
-        "timings": timings, "arms": arms_out, "contrasts": contrasts,
+        "timings": timings, "arms": arms_out, "contrasts": contrasts, "init": init_info,
     }
     out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w") as fp:
