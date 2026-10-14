@@ -239,7 +239,32 @@ background is now 95% shaped noise with a weak 11 Hz alpha (real 9 Hz), so the
 simulator's remaining contribution is the focal patches and the spatial
 structure of the lead field.
 
-## Experiments run on 2026-10-09 to 2026-10-12
+**10. Collapse resistance of the refinement loop. Tested over ten generations; partially supported, with a mechanistic caveat.**
+Six arms retrained the alpha-tamed prior on their own output for ten
+generations at the same M-step strength (`scripts/28_collapse.py`, run
+2026-10-13 to 14): self-consuming, naive EM, range-null EM, whole-space mixing
+with 25% simulator windows, a projector-only partner (self samples with the
+dark part replaced by simulator windows), and an evaluation-noise arm that
+sets the tolerance. No arm collapsed classically. The self-consuming arm
+inflated its variance 17% in ten generations, an amplitude ratchet from
+sampler bias, and lost diversity; the naive loop's generated spectrum drifted
+(aperiodic exponent error 0.07 to 0.69); mixing and the projector-only arm
+lost 10 to 12% of their variance; range-null's dark variance ended nearest the
+simulator anchor (0.97 of the pool level against 0.62 to 0.85 for the others)
+and its distance to real LEMON fell most (MMD 0.667 to 0.525) while its
+exponent error rose modestly (0.07 to 0.14). Downstream utility was unchanged
+for every arm within subject-level CIs, as expected from a probe that
+normalizes amplitude. The script's own decision is "not yet a remedy" because
+range-null's dark variance was still converging at generation ten rather than
+pinned within the 1% noise floor. The caveat: observable and dark variance
+moved together in every arm, and the projector-only arm's dark variance fell
+although its dark targets were simulator windows, so the learned model does
+not hold the dark subspace independently of its overall gain. The anchor
+level range-null reaches may be its real-data targets' amplitude pulling the
+whole output up, not a dark-specific pin. Bounds: one base prior, one seed,
+ten generations, an M-step too weak to produce classical shrinkage.
+
+## Experiments run on 2026-10-09 to 2026-10-14
 
 1. **Cheap non-biophysical control, plus a base-prior-edit arm and a
    spectral-only arm**, in `scripts/23_b3_controls.py`. Outcome: claims 6 and 7.
@@ -256,6 +281,14 @@ structure of the lead field.
    `configs/phase5_alpha.yaml`. Outcome: claim 9.
 5. **Second and third pretext tasks** (2026-10-11), `scripts/26_pretext_compare.py`
    on the cached corpora. Outcome: claim 7.
+6. **Seeds and edit-path starts** (2026-10-12 to 13): two more training seeds
+   of the alpha-tamed prior, and edit-path starts drawn without replacement
+   from the training split. Outcome: claim 9.
+7. **Collapse test** (2026-10-13 to 14), `scripts/28_collapse.py`, six arms
+   over ten generations. Outcome: claim 10.
+8. **Slower, less resonant background regime** (2026-10-14), per-parcel rate
+   constants in the simulator, `scripts/29_calibrate_regime.py`,
+   `configs/phase6_regime.yaml`. Outcome: pending.
 
 ## What is next
 
@@ -263,9 +296,13 @@ structure of the lead field.
   the control, not above it; drawing the edit-path starts from the training
   split without replacement removes the edit path's age penalty and most of
   its sex penalty.
-- Move the Jansen-Rit background operating point to a less resonant regime so
-  the alpha peak drops without burying it in a 95% noise floor, and move the
-  peak from 11 Hz to the real 9 Hz.
+- Running: a slower, less resonant background regime (alpha at 9 Hz with a 0.6
+  floor instead of 0.95), `configs/phase6_regime.yaml`, retrained and put
+  through the controls benchmark.
+- Test dark-specific control directly: train on targets whose dark and
+  observable amplitudes are scaled independently and check whether the model's
+  output follows each; then a longer collapse run (20 or more generations)
+  with an M-step strong enough to produce classical shrinkage.
 - Fix the contrastive pretext (larger batch, stronger augmentation) so its
   loss does not saturate, and judge the transfer verdict across pretexts again.
 - A same-population second montage (adult 128-channel resting data beside
@@ -277,8 +314,9 @@ structure of the lead field.
 
 Source imaging from real scalp, or any inverse competitive with sLORETA. That
 the full 448-dimensional prior can be learned from scalp. That the dark subspace
-is correct: only that range-null refinement pins it to the simulator pool by
-construction and measurably holds it there. Closure of the realism gap. Added
+is correct: only that range-null refinement pins it to the simulator pool in
+its training targets; whether the learned model holds it independently of its
+overall gain is open (claim 10). Closure of the realism gap. Added
 biology from editing with the base prior. That the neural mass model adds
 pretraining utility beyond the lead field and a broadband spectrum: with the
 alpha-tamed simulator it reaches parity with that control and with real-data
@@ -327,6 +365,8 @@ this file was read from those files between 2026-10-08 and 2026-10-12. Run every
 | `25_calibrate_broadband.py` | Sweep broadband fraction, floor exponent, background gain and jitter; report exponent, alpha peak, focality | `runs/phase4/broadband_calibration.json`, `alpha_calibration*.json` |
 | `26_pretext_compare.py` | Masked, contrastive and forecast pretexts on the cached B3 corpora, same probes and contrasts | `runs/phase4/pretext_compare.json`, `runs/phase5/pretext_*.json` |
 | `27_alpha_diagnostic.py` | Why the simulated alpha peak is too dominant: coherence, amplitude, or per-parcel resonance | `runs/phase4/alpha_diagnostic.json` |
+| `28_collapse.py` | Multi-generation self-retraining of the prior: self, naive, range-null, mix, projector-only and noise arms | `runs/phase5/collapse.json` |
+| `29_calibrate_regime.py` | Sweep the Jansen-Rit background regime (gains, drive, rate constants) for alpha frequency and resonance | `runs/phase6/regime_calibration*.json` |
 
 ## Record: Phases 2 to 3 (July 22 to September 1, 2026)
 
@@ -347,6 +387,7 @@ this file was read from those files between 2026-10-08 and 2026-10-12. Run every
 | Real benchmarks | 21, 22 | B1/B2: corrector MMD 2026x / 1927x null (base 3127x / 2146x), aperiodic error 0.81 to 0.48 and 0.67 to 0.33. B3 sex 0.659 / 0.758 / 0.749 / 0.792 and age r 0.353 / 0.418 / 0.470 / 0.523 (scratch / base / corrector / real). Six-iteration prior plateaus on the edit path. |
 | Thesis experiments (2026-10-09) | 23 to 25, 18 with seeds, `configs/phase4_broadband.yaml` | Pink 1/f sources through L pretrain better than every Phase 1 simulator arm (sex 0.803 vs 0.731, age r 0.520 vs 0.421; paired subject CIs exclude 0); refinement adds nothing at a fixed edit path. Broadband base prior: scalp exponent 1.59 (real 1.62/1.76), lowest MMD to date (corrector 1493x/1851x), monotone refinement, transfer at parity with the exponent-matched control. Dark reference: pool 3.60 vs prior 3.19 under LEMON; the "+0.49 DRIFTS" was convergence to the anchor. Seeds 1 and 2 on the Phase 1 base: endpoints swing (LEMON 3.31 / 2.60 / 2.55, HBN 5.10 / 6.37 / 6.62, sd 0.35 / 0.67), best-per-branch snapshots reproducible (LEMON 2.75 +- 0.24, HBN 5.13 +- 0.20). |
 | Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise, three seeds: sex 0.797 +- 0.011 / age 0.517 +- 0.024 vs pink 0.803 / 0.520 and real 0.785 / 0.512 (parity; the seed-0 age win did not replicate); edit path costs sex accuracy in two of three seeds with repeated test-split starts, within noise with distinct train-split starts (seed-0 sex -0.022 remains); corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
+| Collapse test (2026-10-13 to 14) | 28 | Ten generations, six arms, same M-step strength: no classical collapse; self-consuming inflates 17% and loses diversity; naive EM's exponent error 0.07 to 0.69; mix and projector-only lose 10 to 12%; range-null's dark variance ends nearest the anchor (0.97 of pool) with the best MMD gain (0.667 to 0.525). Observable and dark variance co-move in every arm, so the model does not hold the dark subspace independently of its gain. |
 
 ## Record: Phase 1 and 1b (July 2026), verbatim
 
