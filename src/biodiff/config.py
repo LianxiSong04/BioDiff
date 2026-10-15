@@ -258,6 +258,32 @@ class SimulateConfig:
     # synchronise the background.
     background_phase_jitter_ms: float = 0.0
 
+    # --- Background rate constants (Phase 6) ---------------------------------
+    # The levers above all act on the Jansen-Rit background AFTER it is
+    # simulated; these move the background regime itself. Every column shares
+    # the global PSP rate constants a=100/s (excitatory) and b=50/s (inhibitory,
+    # `jansen_rit.JRParams`), and a column's alpha frequency scales with them:
+    # the simulated peak sits at ~11 Hz where real EEG peaks at ~9 Hz (HBN
+    # children) to ~10 Hz (LEMON adults), and each background parcel is a sharp
+    # resonator (source-level alpha-over-aperiodic +3.6 log10 at the Phase 1
+    # settings), which is why `background_1f_fraction` had to reach 0.95 to
+    # bring the scalp peak down to the real +0.44. These two ranges give each
+    # NON-active parcel its own (a, b), drawn uniformly per parcel from a
+    # seed-derived stream that leaves the window specs (A, B, p, K, patches)
+    # untouched, so a corpus with a different background regime is still the
+    # Phase 1 corpus window-for-window. Active (epileptiform) parcels always
+    # keep the global constants, so the spike/seizure regimes are unchanged.
+    # Lowering both by a factor s at fixed A, B, p is a time stretch by 1/s
+    # together with effective gains A/s, B/s (the PSP integral is A/a), so a
+    # slower background is also a slightly more excitable one unless
+    # `background_A` is lowered with it; `scripts/29_calibrate_regime.py`
+    # sweeps rate scale x background_A x background_p and then the floor
+    # fraction at the chosen regime. Defaults (degenerate ranges at the global
+    # constants) take the original scalar code path and reproduce every earlier
+    # corpus bit-for-bit.
+    background_a_rate: tuple[float, float] = (100.0, 100.0)
+    background_b_rate: tuple[float, float] = (50.0, 50.0)
+
     n_delay_bins: int = 8
     sim_batch: int = 512  # windows simulated in parallel on the GPU
     device: str = "cuda"

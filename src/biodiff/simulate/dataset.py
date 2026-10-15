@@ -27,7 +27,7 @@ from biodiff.config import Config
 from biodiff.forward.leadfield import ForwardOperator
 from biodiff.projection import pink_noise
 from biodiff.simulate.connectome import Connectome, build_connectome, discretize_delays, grow_patch
-from biodiff.simulate.jansen_rit import JansenRitNetwork
+from biodiff.simulate.jansen_rit import JansenRitNetwork, JRParams
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,28 @@ class WindowSpec:
     active_mask: np.ndarray  # (n_parcels,) bool -- the ground-truth source support
     seed_idx: np.ndarray  # (max_active,) int32, -1 padded
     seed_regime: np.ndarray  # (max_active,) int8, -1 padded
+    # (n_parcels,) PSP rate constants, 1/s. Background parcels draw from
+    # `background_a_rate` / `background_b_rate`; active parcels hold the global
+    # `JRParams` constants. Equal to the global constants everywhere by default.
+    a_rate: np.ndarray | None = None
+    b_rate: np.ndarray | None = None
+
+
+def rate_ranges_are_global(cfg: Config, params: JRParams | None = None) -> bool:
+    """True when the background rate ranges collapse onto the global constants.
+
+    That is the condition under which `simulate_dataset` leaves `a_rate` /
+    `b_rate` out of `JansenRitNetwork.simulate` and the original scalar code
+    runs (the Phase 1 / 4 / 5 corpora, bit-for-bit).
+    """
+    p = params or JRParams()
+    sc = cfg.simulate
+    return tuple(sc.background_a_rate) == (p.a, p.a) and tuple(sc.background_b_rate) == (p.b, p.b)
+
+
+def _check_rate_range(name: str, lohi: tuple[float, float]) -> None:
+    if len(lohi) != 2 or not (0.0 < lohi[0] <= lohi[1]):
+        raise ValueError(f"simulate.{name} must be (lo, hi) with 0 < lo <= hi in 1/s, got {lohi}")
 
 
 def _sample_window(
@@ -54,9 +76,20 @@ def _sample_window(
     adjacency,
     n_parcels: int,
     rng: np.random.Generator,
+    rng_rate: np.random.Generator | None = None,
+    params: JRParams | None = None,
 ) -> WindowSpec:
+    """Draw one window's parameters.
+
+    `rng` carries the Phase 1 stream (gains, drive, patches, coupling). The
+    background rate constants come from `rng_rate` (falling back to `rng`) and
+    only when their range is non-degenerate: a degenerate range needs no draw,
+    so the defaults consume nothing and the Phase 1 stream is untouched.
+    `params` supplies the global constants the active parcels keep.
+    """
     sc = cfg.simulate
     max_active = sc.n_active_max
+    p_glob = params or JRParams()
 
     def u(lohi: tuple[float, float], size=None) -> np.ndarray:
         return rng.uniform(lohi[0], lohi[1], size=size)
@@ -66,6 +99,18 @@ def _sample_window(
     B = u(sc.background_B, n_parcels)
     p_lo = np.full(n_parcels, sc.background_p[0])
     p_hi = np.full(n_parcels, sc.background_p[1])
+
+    # Per-parcel PSP rate constants for the background regime (Phase 6). Drawn
+    # from their own stream so the specs above stay paired with the defaults.
+    def rate(name: str, lohi: tuple[float, float]) -> np.ndarray:
+        _check_rate_range(name, lohi)
+        if lohi[0] == lohi[1]:
+            return np.full(n_parcels, float(lohi[0]))
+        g = rng_rate if rng_rate is not None else rng
+        return g.uniform(lohi[0], lohi[1], size=n_parcels)
+
+    a_rate = rate("background_a_rate", sc.background_a_rate)
+    b_rate = rate("background_b_rate", sc.background_b_rate)
 
     n_act = rng.integers(sc.n_active_min, sc.n_active_max + 1)
     seeds = rng.choice(n_parcels, size=n_act, replace=False)
@@ -89,6 +134,9 @@ def _sample_window(
         A[patch] = u(A_r)
         B[patch] = u(B_r)
         p_lo[patch], p_hi[patch] = p_r[0], p_r[1]
+        # The epileptiform regimes were tuned at the global rate constants and
+        # must not move with the background regime.
+        a_rate[patch], b_rate[patch] = p_glob.a, p_glob.b
         active_mask[patch] = True
         seed_idx[i] = seed
         seed_regime[i] = regime
@@ -97,6 +145,7 @@ def _sample_window(
         A=A, B=B, p_lo=p_lo, p_hi=p_hi,
         K=float(u((sc.global_coupling_min, sc.global_coupling_max))),
         active_mask=active_mask, seed_idx=seed_idx, seed_regime=seed_regime,
+        a_rate=a_rate, b_rate=b_rate,
     )
 
 
@@ -307,6 +356,15 @@ def simulate_dataset(
     if sc.background_phase_jitter_ms < 0.0:
         raise ValueError(f"simulate.background_phase_jitter_ms must be >= 0, got {sc.background_phase_jitter_ms}")
     jitter_samples = int(round(sc.background_phase_jitter_ms * sc.fs / 1000.0))
+    # Background rate constants (Phase 6): a fourth seed-derived stream for the
+    # per-parcel (a, b) draws, so a corpus with a slower background regime keeps
+    # the same window specs as the default one. The per-parcel tensors are
+    # handed to the NMM only when the ranges differ from the global constants;
+    # with the defaults the original scalar code runs (bit-for-bit).
+    _check_rate_range("background_a_rate", sc.background_a_rate)
+    _check_rate_range("background_b_rate", sc.background_b_rate)
+    rng_rate = np.random.default_rng([int(seed), 0x3C])
+    per_parcel_rates = not rate_ranges_are_global(cfg, net.p)
 
     log.info(
         "simulating %d windows -> %s (%d parcels x %d samples @ %.0f Hz, %.2f GB)",
@@ -335,12 +393,18 @@ def simulate_dataset(
         f.attrs["background_gain"] = sc.background_gain
         f.attrs["background_phase_jitter_ms"] = sc.background_phase_jitter_ms
         f.attrs["background_phase_jitter_samples"] = jitter_samples
+        f.attrs["background_a_rate"] = np.asarray(sc.background_a_rate, dtype=np.float64)
+        f.attrs["background_b_rate"] = np.asarray(sc.background_b_rate, dtype=np.float64)
+        f.attrs["rate_constants_per_parcel"] = bool(per_parcel_rates)
         f.attrs["seed"] = seed
         f.attrs["units"] = "nA*m"
 
         for start in tqdm(range(0, n_windows, sc.sim_batch), desc=out_path.stem, unit="batch"):
             bs = min(sc.sim_batch, n_windows - start)
-            specs = [_sample_window(cfg, fwd.adjacency, n_parcels, rng) for _ in range(bs)]
+            specs = [
+                _sample_window(cfg, fwd.adjacency, n_parcels, rng, rng_rate=rng_rate, params=net.p)
+                for _ in range(bs)
+            ]
 
             def stack(attr: str) -> torch.Tensor:
                 return torch.tensor(
@@ -348,12 +412,14 @@ def simulate_dataset(
                     device=sc.device, dtype=torch.float32,
                 )
 
+            rate_kw = {"a_rate": stack("a_rate"), "b_rate": stack("b_rate")} if per_parcel_rates else {}
             y = net.simulate(
                 n_steps,
                 A=stack("A"), B=stack("B"),
                 K=torch.tensor([[sp.K] for sp in specs], device=sc.device, dtype=torch.float32),
                 p_lo=stack("p_lo"), p_hi=stack("p_hi"),
                 generator=gen, record_from=record_from,
+                **rate_kw,
             )
             y = _decimate(y, factor)[:, :, :n_times]
 

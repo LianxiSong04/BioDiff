@@ -581,3 +581,203 @@ def test_simulate_dataset_background_shaping_end_to_end(tmp_path):
     rms_0 = np.sqrt((s0.astype(np.float64) ** 2).mean(-1))
     r_bg0 = np.array([np.median(rms_0[i][~m0[i]]) for i in range(len(s0))])
     assert np.allclose(r_bg, 0.5 * r_bg0, rtol=1e-5)
+
+
+# ------------------------------------------------------- background rate constants
+
+
+def _single_column_net(dt_ms=0.5):
+    """One isolated Jansen-Rit column (zero coupling, no delay), on CPU."""
+    from biodiff.simulate.jansen_rit import JansenRitNetwork
+
+    return JansenRitNetwork(np.zeros((1, 1)), np.zeros((1, 1), dtype=int), dt_ms=dt_ms, device="cpu")
+
+
+def _dominant_hz(y: np.ndarray, fs: float, band=(4.0, 20.0)) -> float:
+    """Peak of the mean |rfft|^2 over rows of `y` (rows, n_t), within `band`."""
+    y = y - y.mean(axis=-1, keepdims=True)
+    f = np.fft.rfftfreq(y.shape[-1], 1.0 / fs)
+    P = (np.abs(np.fft.rfft(y, axis=-1)) ** 2).mean(axis=0)
+    m = (f >= band[0]) & (f <= band[1])
+    return float(f[m][np.argmax(P[m])])
+
+
+def test_rate_constant_defaults_take_scalar_path_and_tensor_path_matches(tmp_path):
+    """Default ranges: `simulate` is called WITHOUT a_rate/b_rate, the corpus is seed-reproducible
+    and the attrs say so. Forcing the tensor path with constant tensors equal to the global
+    constants reproduces the scalar path (to the bit in practice; 1e-5 is the contract)."""
+    import h5py
+    import torch
+
+    from biodiff.simulate.dataset import build_network, rate_ranges_are_global, simulate_dataset
+    from biodiff.simulate.jansen_rit import JRParams
+
+    cfg = Config()
+    cfg.simulate.device = "cpu"
+    cfg.simulate.window_sec, cfg.simulate.warmup_sec = 0.4, 0.2
+    cfg.simulate.sim_batch, cfg.simulate.n_active_max = 2, 2
+    assert cfg.simulate.background_a_rate == (100.0, 100.0)
+    assert cfg.simulate.background_b_rate == (50.0, 50.0)
+    assert rate_ranges_are_global(cfg)
+    fwd = _toy_forward(n_p=12)
+    net, _ = build_network(cfg, fwd)
+
+    seen: list[dict] = []
+    orig = net.simulate
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs)
+        return orig(*args, **kwargs)
+
+    net.simulate = spy  # type: ignore[method-assign]
+
+    def run(name):
+        p = simulate_dataset(cfg, fwd, tmp_path / f"{name}.h5", 4, seed=7, net=net)
+        with h5py.File(p, "r") as f:
+            return f["s"][:], dict(f.attrs)
+
+    s0, a0 = run("d0")
+    s1, _ = run("d1")
+    assert np.array_equal(s0, s1)
+    assert seen and all("a_rate" not in kw and "b_rate" not in kw for kw in seen)  # scalar path
+    assert not bool(a0["rate_constants_per_parcel"])
+    assert np.array_equal(a0["background_a_rate"], [100.0, 100.0])
+    assert np.array_equal(a0["background_b_rate"], [50.0, 50.0])
+
+    # Forced tensor path on the same network: constant tensors at the global constants.
+    rng = np.random.default_rng(0)
+    batch, n = 3, fwd.n_parcels
+    A = torch.tensor(rng.uniform(3.0, 5.7, (batch, n)), dtype=torch.float32)
+    B = torch.tensor(rng.uniform(20.0, 52.0, (batch, n)), dtype=torch.float32)
+    K = torch.tensor(rng.uniform(2.0, 10.0, (batch, 1)), dtype=torch.float32)
+    p_lo, p_hi = torch.full((batch, n), 120.0), torch.full((batch, n), 320.0)
+
+    def sim(**kw):
+        g = torch.Generator(device="cpu")
+        g.manual_seed(11)
+        return orig(1200, A, B, K, p_lo, p_hi, generator=g, record_from=400, **kw)
+
+    y_scalar = sim()
+    p = JRParams()
+    y_tensor = sim(a_rate=torch.full((batch, n), p.a), b_rate=torch.full((batch, n), p.b))
+    assert torch.allclose(y_scalar, y_tensor, atol=1e-5, rtol=0.0)
+    assert (y_scalar - y_tensor).abs().max() <= 1e-5 * y_scalar.abs().max()
+    with pytest.raises(ValueError):
+        sim(a_rate=torch.full((batch, n + 1), p.a))  # wrong shape
+    with pytest.raises(ValueError):
+        sim(b_rate=torch.zeros((batch, n)))  # non-positive rate
+
+
+def test_scaling_rate_constants_lowers_isolated_column_alpha_frequency():
+    """a, b x 0.8 on a single uncoupled column is a time stretch by 1/0.8 -- PROVIDED the gains
+    come along (A, B x 0.8): the PSP integral is A/a, so scaling the rates alone leaves the
+    column at effective gains A/s, B/s. With co-scaled gains the dominant frequency drops by
+    ~0.8 (measured 11.0 -> ~9 Hz); at FIXED gains the same scale (A/s = 4.06, B/s = 27.5)
+    flips the classic alpha point into the ~5 Hz spike-wave regime, which is why
+    `scripts/29_calibrate_regime.py` sweeps the rate scale together with `background_A`."""
+    import torch
+    from scipy.stats import skew
+
+    net = _single_column_net()
+    fs_int = 2000.0
+    batch = 8
+    K = torch.zeros((batch, 1))
+    p_lo, p_hi = torch.full((batch, 1), 120.0), torch.full((batch, 1), 320.0)
+
+    def run(scale=None, gain_scale=1.0):
+        g = torch.Generator(device="cpu")
+        g.manual_seed(3)
+        A, B = torch.full((batch, 1), 3.25 * gain_scale), torch.full((batch, 1), 22.0 * gain_scale)
+        kw = {}
+        if scale is not None:
+            kw = {"a_rate": torch.full((batch, 1), 100.0 * scale),
+                  "b_rate": torch.full((batch, 1), 50.0 * scale)}
+        y = net.simulate(8000, A, B, K, p_lo, p_hi, generator=g, record_from=2000, **kw)  # 3 s kept
+        return y[:, 0, :].numpy().astype(np.float64)
+
+    y_ref = run()
+    f_ref = _dominant_hz(y_ref, fs_int)
+    assert 8.0 <= f_ref <= 13.0  # the classic alpha operating point
+    # time stretch: rates AND gains x 0.8 -> frequency x ~0.8, still a symmetric alpha rhythm
+    y_slow = run(0.8, gain_scale=0.8)
+    f_slow = _dominant_hz(y_slow, fs_int)
+    assert 0.7 <= f_slow / f_ref <= 0.95
+    assert np.median(np.abs(skew(y_slow, axis=-1))) < 0.3
+    # rates alone at fixed gains: the column leaves the alpha regime (slow, asymmetric spikes)
+    y_fixed = run(0.8)
+    assert _dominant_hz(y_fixed, fs_int, band=(2.0, 20.0)) < 0.7 * f_ref
+    assert np.median(np.abs(skew(y_fixed, axis=-1))) > 0.3
+
+
+def test_background_rate_ranges_leave_specs_and_active_parcels_untouched(tmp_path):
+    """Changing only background_a_rate/b_rate keeps every window spec (A, B, p, K, patches)
+    paired with the default corpus (the rates draw from their own stream), gives active
+    parcels the global constants, and -- with the coupling switched off so nothing feeds
+    back -- leaves the ACTIVE rows bit-identical while the background rows move. With
+    coupling on, the changed background firing reaches the patches through the connectome,
+    so only the specs are invariant then, not the active waveforms."""
+    import h5py
+
+    from biodiff.simulate.dataset import _sample_window, build_network, simulate_dataset
+    from biodiff.simulate.jansen_rit import JRParams
+
+    fwd = _toy_forward(n_p=12)
+
+    def make_cfg(a_rate=(100.0, 100.0), b_rate=(50.0, 50.0), coupling=0.0):
+        cfg = Config()
+        cfg.simulate.device = "cpu"
+        cfg.simulate.window_sec, cfg.simulate.warmup_sec = 0.4, 0.2
+        cfg.simulate.sim_batch, cfg.simulate.n_active_max = 2, 2
+        cfg.simulate.global_coupling_min = cfg.simulate.global_coupling_max = coupling
+        cfg.simulate.background_a_rate, cfg.simulate.background_b_rate = a_rate, b_rate
+        return cfg
+
+    # window specs: the Phase 1 stream is untouched, rates land where they should
+    for a_r, b_r in (((80.0, 80.0), (40.0, 40.0)), ((70.0, 90.0), (35.0, 45.0))):
+        sp0 = _sample_window(make_cfg(), fwd.adjacency, 12, np.random.default_rng(5))
+        sp1 = _sample_window(make_cfg(a_r, b_r), fwd.adjacency, 12, np.random.default_rng(5),
+                             rng_rate=np.random.default_rng(99))
+        for attr in ("A", "B", "p_lo", "p_hi", "active_mask", "seed_idx", "seed_regime"):
+            assert np.array_equal(getattr(sp0, attr), getattr(sp1, attr)), attr
+        assert sp0.K == sp1.K
+        act = sp1.active_mask
+        assert act.any() and not act.all()
+        p = JRParams()
+        assert (sp1.a_rate[act] == p.a).all() and (sp1.b_rate[act] == p.b).all()
+        assert (sp1.a_rate[~act] >= a_r[0]).all() and (sp1.a_rate[~act] <= a_r[1]).all()
+        assert (sp1.b_rate[~act] >= b_r[0]).all() and (sp1.b_rate[~act] <= b_r[1]).all()
+        assert (sp0.a_rate == p.a).all() and (sp0.b_rate == p.b).all()
+    # a degenerate range draws nothing: the stream is where the default leaves it
+    r_a, r_b = np.random.default_rng(5), np.random.default_rng(5)
+    _sample_window(make_cfg(), fwd.adjacency, 12, r_a)
+    _sample_window(make_cfg((80.0, 80.0), (40.0, 40.0)), fwd.adjacency, 12, r_b)
+    assert r_a.bit_generator.state == r_b.bit_generator.state
+
+    def run(cfg, name):
+        net, _ = build_network(cfg, fwd)
+        p = simulate_dataset(cfg, fwd, tmp_path / f"{name}.h5", 4, seed=7, net=net)
+        with h5py.File(p, "r") as f:
+            return (f["s"][:], f["active_mask"][:].astype(bool), f["seed_idx"][:],
+                    f["seed_regime"][:], f["K"][:], dict(f.attrs))
+
+    s0, m0, si0, sr0, k0, at0 = run(make_cfg(), "base")
+    s1, m1, si1, sr1, k1, at1 = run(make_cfg((80.0, 80.0), (40.0, 40.0)), "slow")
+    s2, m2, si2, sr2, k2, at2 = run(make_cfg((70.0, 90.0), (35.0, 45.0)), "spread")
+    for m, si, sr, k in ((m1, si1, sr1, k1), (m2, si2, sr2, k2)):
+        assert np.array_equal(m0, m) and np.array_equal(si0, si) and np.array_equal(sr0, sr)
+        assert np.array_equal(k0, k)
+    assert not bool(at0["rate_constants_per_parcel"])
+    assert bool(at1["rate_constants_per_parcel"]) and bool(at2["rate_constants_per_parcel"])
+    assert np.array_equal(at1["background_a_rate"], [80.0, 80.0])
+    assert np.array_equal(at2["background_b_rate"], [35.0, 45.0])
+    # K = 0: active rows bit-identical, background rows changed
+    for s in (s1, s2):
+        assert np.array_equal(s[m0], s0[m0])
+        assert np.any(s[~m0] != s0[~m0], axis=-1).all()
+    # the slower background oscillates slower (dominant frequency of the background rows)
+    fs = Config().simulate.fs
+    f0 = _dominant_hz(s0[~m0].astype(np.float64), fs, band=(2.0, 30.0))
+    f1 = _dominant_hz(s1[~m0].astype(np.float64), fs, band=(2.0, 30.0))
+    assert f1 < f0
+    with pytest.raises(ValueError):
+        run(make_cfg((90.0, 80.0), (40.0, 40.0)), "bad")  # lo > hi

@@ -30,7 +30,8 @@ and reaches parity with the spectrum-matched control. Retraining it on a
 simulator whose alpha peak is also brought down to real levels goes further:
 sampled from noise, that prior reaches parity with the control and with
 real-data pretraining on both targets across three training seeds, the first
-simulator arm to do so. The corrector adds nothing on top of it, and the edit
+simulator arm to do so. A fourth simulator with a slower, less resonant
+background lands at the same parity. The corrector adds nothing on top of it, and the edit
 path costs accuracy on sex in two of three seeds.
 
 ## What is fixed and what is learned
@@ -264,6 +265,27 @@ level range-null reaches may be its real-data targets' amplitude pulling the
 whole output up, not a dark-specific pin. Bounds: one base prior, one seed,
 ten generations, an M-step too weak to produce classical shrinkage.
 
+**11. A slower, less resonant background regime. Established on realism; parity on transfer, one seed.**
+The frequency shift comes from lower background gains, not from the rate
+constants: scaling the rate constants alone at fixed gains is a time stretch
+that lowers the loop gain and flips the background into a 5 Hz spike-wave
+regime, measured on isolated columns and in-network
+(`scripts/29_calibrate_regime.py`), so the simulator now carries per-parcel
+rate constants but uses them at their defaults. A background with excitatory
+gain 2.2 to 2.8, inhibitory gain 14.5 to 18.5 and drive 220 to 420 resonates
+at 9.0 Hz with a per-parcel alpha-over-aperiodic ratio of +1.11 against +3.63
+at the Phase 1 point; a background gain of 5.3 restores its amplitude (RMS
+2.73 against 2.75) and the Phase 1 focality (45); a 0.6 broadband floor then
+puts the clean scalp alpha at +0.62 at 9 Hz with exponent 1.60
+(`configs/phase6_regime.yaml`). The retrained prior's generated scalp has
+alpha +0.42 against the real +0.37 and exponent 1.54, the closest spectral
+match of any prior. On the downstream test, sampled from noise, it scores
+0.790 / 0.498 against the pink control's 0.803 / 0.520 and real pretraining's
+0.785 / 0.512, with every paired contrast including zero; its edit path with
+distinct starts costs nothing (+0.004 / +0.001). Bounds: one training seed;
+parity is now the consistent outcome for every spectrally calibrated
+simulator on this masked-reconstruction test.
+
 ## Experiments run on 2026-10-09 to 2026-10-14
 
 1. **Cheap non-biophysical control, plus a base-prior-edit arm and a
@@ -288,7 +310,7 @@ ten generations, an M-step too weak to produce classical shrinkage.
    over ten generations. Outcome: claim 10.
 8. **Slower, less resonant background regime** (2026-10-14), per-parcel rate
    constants in the simulator, `scripts/29_calibrate_regime.py`,
-   `configs/phase6_regime.yaml`. Outcome: pending.
+   `configs/phase6_regime.yaml`. Outcome: claim 11.
 
 ## What is next
 
@@ -296,9 +318,10 @@ ten generations, an M-step too weak to produce classical shrinkage.
   the control, not above it; drawing the edit-path starts from the training
   split without replacement removes the edit path's age penalty and most of
   its sex penalty.
-- Running: a slower, less resonant background regime (alpha at 9 Hz with a 0.6
-  floor instead of 0.95), `configs/phase6_regime.yaml`, retrained and put
-  through the controls benchmark.
+- Done 2026-10-14: the 9 Hz regime prior (claim 11) lands at the same parity.
+  The transfer test is saturated at parity for every calibrated simulator, so
+  the next discriminating test needs a target the lead field alone cannot
+  serve: a source-space task, or a clinical label tied to focal activity.
 - Test dark-specific control directly: train on targets whose dark and
   observable amplitudes are scaled independently and check whether the model's
   output follows each; then a longer collapse run (20 or more generations)
@@ -388,6 +411,7 @@ this file was read from those files between 2026-10-08 and 2026-10-12. Run every
 | Thesis experiments (2026-10-09) | 23 to 25, 18 with seeds, `configs/phase4_broadband.yaml` | Pink 1/f sources through L pretrain better than every Phase 1 simulator arm (sex 0.803 vs 0.731, age r 0.520 vs 0.421; paired subject CIs exclude 0); refinement adds nothing at a fixed edit path. Broadband base prior: scalp exponent 1.59 (real 1.62/1.76), lowest MMD to date (corrector 1493x/1851x), monotone refinement, transfer at parity with the exponent-matched control. Dark reference: pool 3.60 vs prior 3.19 under LEMON; the "+0.49 DRIFTS" was convergence to the anchor. Seeds 1 and 2 on the Phase 1 base: endpoints swing (LEMON 3.31 / 2.60 / 2.55, HBN 5.10 / 6.37 / 6.62, sd 0.35 / 0.67), best-per-branch snapshots reproducible (LEMON 2.75 +- 0.24, HBN 5.13 +- 0.20). |
 | Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise, three seeds: sex 0.797 +- 0.011 / age 0.517 +- 0.024 vs pink 0.803 / 0.520 and real 0.785 / 0.512 (parity; the seed-0 age win did not replicate); edit path costs sex accuracy in two of three seeds with repeated test-split starts, within noise with distinct train-split starts (seed-0 sex -0.022 remains); corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
 | Collapse test (2026-10-13 to 14) | 28 | Ten generations, six arms, same M-step strength: no classical collapse; self-consuming inflates 17% and loses diversity; naive EM's exponent error 0.07 to 0.69; mix and projector-only lose 10 to 12%; range-null's dark variance ends nearest the anchor (0.97 of pool) with the best MMD gain (0.667 to 0.525). Observable and dark variance co-move in every arm, so the model does not hold the dark subspace independently of its gain. |
+| 9 Hz regime (2026-10-14) | 29, `configs/phase6_regime.yaml` | Per-parcel rate constants added but unused: rate scaling at fixed gains flips the background to 5 Hz spike-wave. Lower gains (A 2.2 to 2.8, B 14.5 to 18.5, p 220 to 420) give 9 Hz at +1.11 resonance; gain 5.3 restores amplitude; floor 0.6. Prior from noise: sex 0.790 / age 0.498, parity with pink 0.803 / 0.520 and real 0.785 / 0.512; corpus alpha +0.42 vs real +0.37, exponent 1.54; edit path costs nothing. |
 
 ## Record: Phase 1 and 1b (July 2026), verbatim
 

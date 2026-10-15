@@ -35,7 +35,10 @@ class JRParams:
     """Jansen-Rit constants at their standard values.
 
     `A`/`B` are excluded: they are the per-parcel, per-window knobs that select
-    the dynamical regime, and are passed to `simulate` instead.
+    the dynamical regime, and are passed to `simulate` instead. `a`/`b` are the
+    global rate constants; `simulate` can override them per parcel (`a_rate`,
+    `b_rate`) to move the background alpha frequency without touching the
+    epileptiform regimes.
     """
 
     a: float = 100.0  # excitatory PSP rate constant, 1/s (tau = 10 ms)
@@ -159,22 +162,52 @@ class JansenRitNetwork:
         drive: torch.Tensor,
         A: torch.Tensor,
         B: torch.Tensor,
+        a: float | torch.Tensor | None = None,
+        b: float | torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, ...]:
+        """Right-hand side of the six first-order Jansen-Rit equations.
+
+        `a`, `b` are the PSP rate constants: `None` means the global scalars
+        `p.a` / `p.b` (the Phase 1 path, bit-for-bit), a `(batch, n)` tensor
+        gives every parcel its own value. The two paths run the same expression
+        with the same operand order -- `2 * p.a` and `p.a**2` are Python floats
+        either way, so the scalar path issues exactly the tensor-times-scalar
+        ops of the original code -- and a tensor equal to the scalar everywhere
+        reproduces it to the bit (a float32 multiply has one answer whichever
+        operand is the tensor).
+        """
         y0, y1, y2, y3, y4, y5 = y
         p = self.p
-        Aa, Bb = A * p.a, B * p.b
+        if a is None:
+            a = p.a
+        if b is None:
+            b = p.b
+        Aa, Bb = A * a, B * b
+        two_a, a2 = 2 * a, a**2
+        two_b, b2 = 2 * b, b**2
         # Pyramidal output firing rate -- the column's output, and what both the
         # local loops and the rest of the network see.
         fire = _sigmoid(y1 - y2, p)
         dy0 = y3
-        dy3 = Aa * fire - 2 * p.a * y3 - (p.a**2) * y0
+        dy3 = Aa * fire - two_a * y3 - a2 * y0
         dy1 = y4
         # External drive, local excitatory feedback, and delayed network input
         # all enter as presynaptic firing rates on the pyramidal excitatory PSP.
-        dy4 = Aa * (drive + p.C2 * _sigmoid(p.C1 * y0, p) + coupling) - 2 * p.a * y4 - (p.a**2) * y1
+        dy4 = Aa * (drive + p.C2 * _sigmoid(p.C1 * y0, p) + coupling) - two_a * y4 - a2 * y1
         dy2 = y5
-        dy5 = Bb * (p.C4 * _sigmoid(p.C3 * y0, p)) - 2 * p.b * y5 - (p.b**2) * y2
+        dy5 = Bb * (p.C4 * _sigmoid(p.C3 * y0, p)) - two_b * y5 - b2 * y2
         return dy0, dy1, dy2, dy3, dy4, dy5
+
+    def _rate_tensor(self, x: torch.Tensor | None, shape: tuple[int, int], name: str):
+        """Validate an optional per-parcel rate-constant tensor; `None` stays `None`."""
+        if x is None:
+            return None
+        x = torch.as_tensor(x, device=self.device, dtype=self.dtype)
+        if x.shape != shape:
+            raise ValueError(f"{name} must have shape {shape} (batch, n_parcels), got {tuple(x.shape)}")
+        if not bool((x > 0).all()):
+            raise ValueError(f"{name} must be strictly positive (1/s)")
+        return x
 
     @torch.no_grad()
     def simulate(
@@ -187,6 +220,8 @@ class JansenRitNetwork:
         p_hi: torch.Tensor,
         generator: torch.Generator | None = None,
         record_from: int = 0,
+        a_rate: torch.Tensor | None = None,
+        b_rate: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Integrate the network and return pyramidal membrane potential.
 
@@ -197,6 +232,15 @@ class JansenRitNetwork:
         K : (batch, 1) global coupling scale
         p_lo, p_hi : (batch, 1) bounds of the uniform background drive, pulses/s
         record_from : first step to record; earlier steps are discarded warmup
+        a_rate, b_rate : optional (batch, n) per-parcel PSP rate constants in
+            1/s (excitatory / inhibitory). `None` uses the global `params.a` /
+            `params.b` for every parcel through the original scalar code; a
+            tensor gives each parcel its own time scale. A column's alpha
+            frequency scales with its rate constants, so lowering both moves
+            the background resonance down (see `SimulateConfig.background_a_rate`).
+            Scaling a and b by `s` at fixed A, B, p is a time stretch by 1/s
+            together with gains A/s, B/s (the PSP integral is A/a), so the two
+            knobs are not independent of the gain ranges.
 
         Returns
         -------
@@ -205,6 +249,8 @@ class JansenRitNetwork:
         batch = A.shape[0]
         dev, dt = self.device, self.dt
         shape = (batch, self.n)
+        a_rate = self._rate_tensor(a_rate, shape, "a_rate")
+        b_rate = self._rate_tensor(b_rate, shape, "b_rate")
 
         # Start from the fixed point at zero PSP plus a small random kick, so
         # the batch does not begin perfectly synchronized (which would take a
@@ -229,9 +275,9 @@ class JansenRitNetwork:
             # the two slopes. The drive is held fixed across the step -- it is a
             # noise input, not a smooth function of time, so re-drawing it in
             # the corrector would change the effective noise level.
-            d1 = self._deriv(y, coupling, drive, A, B)
+            d1 = self._deriv(y, coupling, drive, A, B, a_rate, b_rate)
             y_pred = tuple(yi + dt * di for yi, di in zip(y, d1))
-            d2 = self._deriv(y_pred, coupling, drive, A, B)
+            d2 = self._deriv(y_pred, coupling, drive, A, B, a_rate, b_rate)
             y = tuple(yi + 0.5 * dt * (a + b) for yi, a, b in zip(y, d1, d2))
 
             v = y[1] - y[2]
