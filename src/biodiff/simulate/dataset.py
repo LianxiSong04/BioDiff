@@ -166,7 +166,16 @@ def _decimate(x: torch.Tensor, factor: int, numtaps_per_factor: int = 8) -> torc
 
     batch, n, t = x.shape
     flat = x.reshape(batch * n, 1, t)
-    out = F.conv1d(flat, kernel, stride=factor, padding=numtaps // 2)
+    # Edge-replicate rather than zero-pad. Jansen-Rit's output rides on a standing
+    # offset of several mV (removed per window only AFTER this filter), so a zero
+    # pad presents the FIR with an offset-sized step at each edge and the window
+    # starts with a coherent transient of about -0.44, +0.08, -0.02 times the
+    # offset in its first samples (found 2026-10-15 in the Phase 6 corpus, where
+    # the background gain of 5.3 made it 10x the steady source RMS). A unit-DC-gain
+    # FIR on a replicated edge passes a constant through unchanged.
+    pad = numtaps // 2
+    flat = F.pad(flat, (pad, pad), mode="replicate")
+    out = F.conv1d(flat, kernel, stride=factor)
     return out.reshape(batch, n, -1)
 
 

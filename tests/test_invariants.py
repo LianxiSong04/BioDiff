@@ -781,3 +781,26 @@ def test_background_rate_ranges_leave_specs_and_active_parcels_untouched(tmp_pat
     assert f1 < f0
     with pytest.raises(ValueError):
         run(make_cfg((90.0, 80.0), (40.0, 40.0)), "bad")  # lo > hi
+
+
+def test_decimate_passes_a_standing_offset_without_an_edge_transient():
+    """Jansen-Rit output rides on a mV-scale offset that is removed only after the anti-alias
+    decimation. With zero padding the FIR saw an offset-sized step at each window edge and every
+    window started with a coherent transient of about -0.44 x offset (Phase 6 corpus, 2026-10-15).
+    Edge replication must pass a constant through unchanged and leave a sine's edges within the
+    filter's own ripple."""
+    import torch
+    from biodiff.simulate.dataset import _decimate
+
+    factor, n_t = 8, 4000
+    t = np.arange(n_t) / 2000.0
+    sine = np.sin(2 * np.pi * 10.0 * t)
+    offset = 9.0  # mV, the JR operating point
+    x = torch.tensor(np.stack([np.full(n_t, offset), sine + offset])[None], dtype=torch.float64)
+    y = _decimate(x, factor).numpy()[0]
+    const, mixed = y[0], y[1]
+    assert np.allclose(const, offset, atol=1e-6 * offset)  # a constant stays a constant, edges included
+    steady = sine[::factor]
+    err = mixed - offset - steady
+    assert np.abs(err[:4]).max() < 0.05  # no offset-sized spike in the first samples (was ~4 with zero pad)
+    assert np.abs(err[-4:]).max() < 0.05
