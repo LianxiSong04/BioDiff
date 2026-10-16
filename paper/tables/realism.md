@@ -74,3 +74,9 @@ Sources: corpus_stats of the b3_controls files listed in T1. Real HBN pretrainin
 | 9 Hz regime |  | prior, edit path | 1.615 | 0.100 | 0.578 | +0.212 | 3.179 | 0.794 | 0.499 |
 | 9 Hz regime |  | prior, spectrum tilted, no diffusion | 1.723 | 0.008 | 0.421 | +0.055 | 2.839 | 0.775 | 0.504 |
 | 9 Hz regime |  | real HBN | 1.715 | 0.000 | 0.366 | +0.000 | 9.497 | 0.785 | 0.512 |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | pink 1/f sources through L | 1.008 | 0.707 | 0.002 | -0.364 | 9.497 | 0.803 | 0.520 |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | pink sources at the real exponent | 1.751 | 0.036 | -0.012 | -0.378 | 9.497 | 0.787 | 0.492 |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | prior from noise | 1.534 | 0.181 | 0.394 | +0.028 | 2.855 | 0.792 | 0.519 |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | prior, edit path | 1.604 | 0.111 | 0.548 | +0.183 | 3.195 | 0.789 | 0.514 |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | prior, spectrum tilted, no diffusion | 1.724 | 0.009 | 0.389 | +0.023 | 2.858 | 0.785 | 0.508 |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | real HBN | 1.715 | 0.000 | 0.366 | +0.000 | 9.497 | 0.785 | 0.512 |

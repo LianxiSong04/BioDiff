@@ -296,15 +296,25 @@ def main() -> None:
     reprojected = []
     if args.sources_from and missing:
         # Montage-independent arms: re-project another dataset's cached source samples.
+        # Each arm's sources depend on a subset of the settings; an arm is reused only when
+        # that subset matches (so a cache made with another base prior still lends its
+        # simulator and alt-prior arms).
+        needs = {"sim_bg": ("n_pretrain", "seed", "config"), "sim_nmm": ("n_pretrain", "seed", "config"),
+                 "base_synth": ("n_pretrain", "seed", "gen_steps", "base_ckpt"),
+                 "base_sdedit": ("n_pretrain", "seed", "gen_steps", "base_ckpt", "sigma_edit", "config"),
+                 "alt_synth": ("n_pretrain", "seed", "gen_steps", "alt_ckpt")}
         with h5py.File(args.sources_from, "r") as f:
-            for k in ("n_pretrain", "gen_steps", "seed", "base_ckpt", "alt_ckpt", "sigma_edit"):
-                if not b3._attr_eq(f.attrs[k], want[k]):
-                    raise SystemExit(f"--sources-from {args.sources_from}: attr {k!r} = {f.attrs[k]!r} != {want[k]!r}")
             for a in list(missing):
-                if a in f["s"] and a in args.reuse_arms:
-                    s = f["s"][a][:].astype(np.float32)
-                    corpora[a] = project_to_scalp(fwd, s).astype(np.float32)
-                    cache.put(a, corpora[a], s); sources[a] = s; reprojected.append(a); missing.remove(a)
+                if a not in needs or a not in args.reuse_arms or a not in f["s"]:
+                    continue
+                bad = [k for k in needs[a] if k not in f.attrs or not b3._attr_eq(f.attrs[k], want[k])]
+                if bad:
+                    log.warning("--sources-from %s: %s not reused, attrs differ: %s", args.sources_from, a,
+                                {k: (f.attrs.get(k), want[k]) for k in bad})
+                    continue
+                s = f["s"][a][:].astype(np.float32)
+                corpora[a] = project_to_scalp(fwd, s).astype(np.float32)
+                cache.put(a, corpora[a], s); sources[a] = s; reprojected.append(a); missing.remove(a)
         log.info("re-projected %s from the sources cached in %s", reprojected, args.sources_from)
 
     def made(name, t0, s=None):

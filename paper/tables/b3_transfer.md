@@ -43,6 +43,13 @@ Single-seed cells: value [subject CI]. Multi-seed cells: mean over training seed
 | 9 Hz regime | prior, edit path | 0.794 [0.697, 0.882] | 0.499 [0.293, 0.646] | 1 |
 | 9 Hz regime | prior, spectrum tilted, no diffusion | 0.775 [0.666, 0.875] | 0.504 [0.309, 0.648] | 1 |
 | 9 Hz regime | real HBN | 0.785 [0.673, 0.883] | 0.512 [0.270, 0.660] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | scratch (no pretraining) | 0.710 [0.603, 0.793] | 0.335 [0.150, 0.477] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | pink 1/f sources through L | 0.803 [0.710, 0.890] | 0.520 [0.312, 0.661] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | pink sources at the real exponent | 0.787 [0.690, 0.873] | 0.492 [0.278, 0.643] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | prior from noise | 0.792 [0.688, 0.887] | 0.519 [0.311, 0.656] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | prior, edit path | 0.789 [0.684, 0.890] | 0.514 [0.305, 0.655] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | prior, spectrum tilted, no diffusion | 0.785 [0.685, 0.874] | 0.508 [0.299, 0.653] | 1 |
+| 9 Hz clean (Phase 6b), recalibrated corpus | real HBN | 0.785 [0.673, 0.883] | 0.512 [0.270, 0.660] | 1 |
 
 ## T1b. Per training seed, arms with several seeds
 
@@ -130,6 +137,13 @@ Single-seed cells: value [subject CI]. Multi-seed cells: mean over training seed
 | 9 Hz regime |  | real HBN minus prior/noise | -0.005 [-0.033, +0.034] | +0.014 [-0.067, +0.078] |
 | 9 Hz regime |  | pink minus scratch | +0.093 [+0.019, +0.180] | +0.186 [+0.094, +0.256] |
 | 9 Hz regime |  | pink@real minus scratch | +0.077 [-0.009, +0.172] | +0.157 [+0.069, +0.226] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | prior/noise minus pink | -0.011 [-0.043, +0.013] | -0.001 [-0.029, +0.022] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | prior/noise minus pink@real | +0.005 [-0.025, +0.036] | +0.027 [-0.021, +0.071] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | prior/edit minus prior/noise | -0.003 [-0.016, +0.015] | -0.005 [-0.032, +0.026] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | tilted minus prior/noise | -0.007 [-0.032, +0.017] | -0.011 [-0.041, +0.026] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | real HBN minus prior/noise | -0.007 [-0.026, +0.010] | -0.007 [-0.073, +0.039] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | pink minus scratch | +0.093 [+0.019, +0.180] | +0.186 [+0.094, +0.256] |
+| 9 Hz clean (Phase 6b), recalibrated corpus |  | pink@real minus scratch | +0.077 [-0.009, +0.172] | +0.157 [+0.069, +0.226] |
 
 ## T1d. Simulator minus control, mean over training seeds
 

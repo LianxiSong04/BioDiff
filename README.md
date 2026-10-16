@@ -271,7 +271,7 @@ level range-null reaches may be its real-data targets' amplitude pulling the
 whole output up, not a dark-specific pin. Bounds: one base prior, one seed,
 ten generations, an M-step too weak to produce classical shrinkage.
 
-**11. A slower, less resonant background regime. Established on realism; parity on transfer, one seed.**
+**11. A slower, less resonant background regime. Established on realism; parity on transfer, one seed each before and after the decimation fix.**
 The frequency shift comes from lower background gains, not from the rate
 constants: scaling the rate constants alone at fixed gains is a time stretch
 that lowers the loop gain and flips the background into a 5 Hz spike-wave
@@ -303,10 +303,21 @@ floor is referenced to the background RMS, which the transient had inflated
 by about half, the clean corpus's floor is about a third weaker: under the
 CHB-MIT montage its alpha ratio is +0.76 against +0.58 for the simulator
 windows and +0.61 against +0.41 for the background alone, so the floor must be
-recalibrated before this prior is retrained. The prior has not been retrained,
-so its realism and transfer numbers above include the artefact; the Phase 5
-prior, whose corpus is free of it, scores within +0.004 / +0.011 of it on the
-seizure target (claim 12) and at the same parity on sex and age.
+recalibrated before this prior is retrained. Retrained on a re-simulation of
+the clean configuration with the floor recalibrated to fraction 0.80
+(`data/phase6b`, `configs/phase6b.yaml`, 2026-10-15 to 16, `runs/phase6b/`): the
+recalibration returns the scalp alpha to +0.61 at 9 Hz with exponent 1.59
+(the calibration script's own rule proposed 0.70; 0.80 was chosen to match
+the transient-laden corpus's +0.615), the generated scalp under the HBN montage
+has alpha +0.39 (real +0.37) and exponent 1.53, and the transfer is 0.792 /
+0.519 against the pink control's 0.803 / 0.520, the exponent-matched control's
+0.787 / 0.492 and real pretraining's 0.785 / 0.512, every contrast including
+zero (prior minus pink -0.011 [-0.043, +0.013] / -0.001 [-0.029, +0.022];
+edit path with distinct starts -0.003 / -0.005; real minus prior -0.007 /
+-0.007). The transient did not set the parity; the numbers above are the
+transient-laden prior's and stand as recorded. The Phase 5 prior, whose
+corpus is free of the transient, scores within +0.004 / +0.011 of the
+transient-laden prior on the seizure target (claim 12).
 
 **12. A target the lead field alone cannot serve: seizure detection in real clinical EEG. Parity with the shaped-noise control, so nothing beyond the lead field; real EEG wins on CHB-MIT and leads on Siena, so the test is not saturated.**
 Ictal versus interictal 2 s windows of real scalp EEG from patients with focal
@@ -407,8 +418,23 @@ CIs) gave the same reads on CHB-MIT, but on Siena the 50 Hz leak had put the
 real arm at 0.725, below every synthetic arm (-0.065 [-0.112, -0.021] against
 the control), the no-patch simulator below the control (-0.035 [-0.054,
 -0.018]) and the patches contrast at +0.020; the re-ingest reversed all three.
+Replication with the clean prior (2026-10-16,
+`runs/phase7/focal_{chbmit,siena}_v3.json`): the 9 Hz prior retrained on the
+clean corpus with its floor recalibrated (claim 11), raw-simulator arms drawn
+from that corpus, the same protocol and seeds. CHB-MIT / Siena per-patient
+AUROC: simulator with patches 0.719 / 0.777, background only 0.711 / 0.780,
+prior from noise 0.709 / 0.766, edit path 0.723 / 0.774, alpha-tamed prior
+0.718 / 0.778, exponent-matched control 0.717 / 0.772, real 0.763 / 0.798.
+Simulator minus control +0.002 [-0.020, +0.023] / +0.005 [-0.024, +0.037];
+patches minus none +0.008 [-0.012, +0.032] / -0.003 [-0.023, +0.018]; each
+prior minus the raw simulator at most 0.011; real minus control +0.046
+[+0.021, +0.072] / +0.026 [-0.012, +0.068]. Every pre-registered contrast
+keeps its joint-CI verdict (the Siena patches contrast's patient-only CI,
+below zero in the main run, is [-0.011, +0.006] here). The CHB-MIT arms of
+this replication are the Siena run's source draws re-projected, the reverse
+of the main run.
 
-## Experiments run on 2026-10-09 to 2026-10-15
+## Experiments run on 2026-10-09 to 2026-10-16
 
 1. **Cheap non-biophysical control, plus a base-prior-edit arm and a
    spectral-only arm**, in `scripts/23_b3_controls.py`. Outcome: claims 6 and 7.
@@ -442,7 +468,8 @@ the control), the no-patch simulator below the control (-0.035 [-0.054,
 10. **Two defects found by auditing experiment 9** (2026-10-15): a decimation
     edge transient in every simulated window (fixed in the simulator, clean
     corpus `data/regime_clean` from `configs/phase6_clean.yaml`; the Phase 6
-    prior itself is not yet retrained, see the bounds of claim 11), and a
+    prior retrained on a recalibrated clean corpus as Phase 6b on 2026-10-15
+    to 16 lands at the same parity on both targets, claims 11 and 12), and a
     50 Hz mains leak in the first Siena ingest (filter transition band
     narrowed, both datasets re-ingested). Outcome: the numbers in claim 12
     are from the corrected rerun.
@@ -459,10 +486,10 @@ the control), the no-patch simulator below the control (-0.035 [-0.054,
   CHB-MIT and leads on Siena), yet the simulator's epileptiform patches add
   nothing and every synthetic arm sits within 0.01 of the shaped-noise control
   on two databases. The shortfall is on the synthetic side.
-- Retrain the Phase 6 prior on the clean corpus (`data/regime_clean`) with the
-  broadband floor recalibrated, since the decimation transient inflated the
-  floor's reference RMS by about half and the clean corpus's floor is a third
-  weaker, and re-run claims 11 and 12 with it.
+- Done 2026-10-16: the Phase 6 prior retrained on a re-simulation of the
+  clean configuration with the floor recalibrated (fraction 0.80,
+  `configs/phase6b.yaml`) lands at the same parity on sex and age and on seizure
+  detection (claims 11 and 12).
 - Give the probe something the lead field cannot supply and the simulator
   might. Restoring amplitude to the probe is not it: appending log-RMS to the
   frozen embeddings lifts every arm to 0.85 to 0.90 and leaves the simulator
@@ -507,7 +534,7 @@ Every number in it carries an HTML comment naming its result file.
 ## Pipeline and scripts
 
 Results under `runs/` and corpora under `data/` are gitignored; every number in
-this file was read from those files between 2026-10-08 and 2026-10-15. Run everything with
+this file was read from those files between 2026-10-08 and 2026-10-16. Run everything with
 `uv run python scripts/<name>.py` from the repo root.
 
 | Script | Purpose | Result file |
@@ -573,7 +600,8 @@ this file was read from those files between 2026-10-08 and 2026-10-15. Run every
 | Alpha taming and pretexts (2026-10-11 to 12) | 25 to 27, `configs/phase5_alpha.yaml` | The alpha excess is each background parcel's own resonance, not coherence or amplitude; only the broadband fraction moves it (0.95 needed). Alpha-tamed prior from noise, three seeds: sex 0.797 +- 0.011 / age 0.517 +- 0.024 vs pink 0.803 / 0.520 and real 0.785 / 0.512 (parity; the seed-0 age win did not replicate); edit path costs sex accuracy in two of three seeds with repeated test-split starts, within noise with distinct train-split starts (seed-0 sex -0.022 remains); corrector MMD 1396x / 1859x. Pretexts: pink's edge is specific to masked reconstruction, but contrastive and forecast barely transfer. |
 | Collapse test (2026-10-13 to 14) | 28 | Ten generations, six arms, same M-step strength: no classical collapse; self-consuming inflates 17% and loses diversity; naive EM's exponent error 0.07 to 0.69; mix and projector-only lose 10 to 12%; range-null's dark variance ends nearest the anchor (0.97 of pool) with the best MMD gain (0.667 to 0.525). Observable and dark variance co-move in every arm, so the model does not hold the dark subspace independently of its gain. |
 | 9 Hz regime (2026-10-14) | 29, `configs/phase6_regime.yaml` | Per-parcel rate constants added but unused: rate scaling at fixed gains flips the background to 5 Hz spike-wave. Lower gains (A 2.2 to 2.8, B 14.5 to 18.5, p 220 to 420) give 9 Hz at +1.11 resonance; gain 5.3 restores amplitude; floor 0.6. Prior from noise: sex 0.790 / age 0.498, parity with pink 0.803 / 0.520 and real 0.785 / 0.512; corpus alpha +0.42 vs real +0.37, exponent 1.54; edit path costs nothing. |
-| Focal clinical target (2026-10-15) | 30, 31, `configs/phase6_clean.yaml` | Seizure detection across held-out patients, CHB-MIT (23) and Siena (14), per-patient AUROC, 8 pretraining seeds, joint patient + seed CIs: every synthetic arm 0.704 to 0.718 (CHB-MIT) and 0.764 to 0.783 (Siena); simulator minus exponent-matched pink +0.000 / -0.008; patches minus no patches +0.004 / -0.019; real interictal EEG 0.763 / 0.798 beats every synthetic arm on CHB-MIT (+0.046, CI above zero) and leads on Siena (+0.026, joint CI includes zero). Audit: the patches carry 23% of scalp energy but no spike morphology; the strongest ictal cue is amplitude, which the encoder normalizes away. Two defects found and fixed: a decimation onset transient in every Phase 6 simulated window (simulator fixed, clean corpus simulated, Phase 6 prior not yet retrained) and a 50 Hz leak in the first Siena ingest, which had put real pretraining below every synthetic arm there. |
+| Focal clinical target (2026-10-15) | 30, 31, `configs/phase6_clean.yaml` | Seizure detection across held-out patients, CHB-MIT (23) and Siena (14), per-patient AUROC, 8 pretraining seeds, joint patient + seed CIs: every synthetic arm 0.704 to 0.718 (CHB-MIT) and 0.764 to 0.783 (Siena); simulator minus exponent-matched pink +0.000 / -0.008; patches minus no patches +0.004 / -0.019; real interictal EEG 0.763 / 0.798 beats every synthetic arm on CHB-MIT (+0.046, CI above zero) and leads on Siena (+0.026, joint CI includes zero). Audit: the patches carry 23% of scalp energy but no spike morphology; the strongest ictal cue is amplitude, which the encoder normalizes away. Two defects found and fixed: a decimation onset transient in every Phase 6 simulated window (simulator fixed, clean corpus simulated) and a 50 Hz leak in the first Siena ingest, which had put real pretraining below every synthetic arm there. |
+| Clean 9 Hz prior (2026-10-15 to 16) | 29, 01, 02, 23, 31, `configs/phase6b.yaml` | Floor recalibrated for the fixed decimation (fraction 0.80: scalp alpha +0.61, exponent 1.59; the script's own rule proposed 0.70), corpus re-simulated, prior retrained (val loss 0.597); the CHB-MIT seizure arms re-run by hand re-projecting the Siena run's source draws. Sex 0.792 / age 0.519, parity with pink 0.803 / 0.520 and real 0.785 / 0.512; seizure detection with all synthetic arms regenerated: simulator minus control +0.002 / +0.005, patches minus none +0.008 / -0.003, real minus control +0.046 / +0.026, the same reads as the transient-laden prior. |
 
 ## Record: Phase 1 and 1b (July 2026), verbatim
 

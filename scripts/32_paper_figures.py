@@ -228,7 +228,7 @@ B3_GENS = [
     dict(key="regime", label="9 Hz regime", files=["runs/phase6/b3_controls.json"], edit_files=None, marker="D"),
     dict(
         key="regime_clean",
-        label="9 Hz regime, clean corpus (Phase 6b)",
+        label="9 Hz clean (Phase 6b), recalibrated corpus",
         files=["runs/phase6b/b3_controls.json"],
         edit_files=None,
         marker="P",

@@ -67,9 +67,47 @@ Corpus spectra under each dataset's montage (exponent, alpha peak over the aperi
 | Siena | real_interictal | 1.306 | -0.109 | 8.102 |
 | Siena | real_ictal | 1.086 | -0.155 | 20.890 |
 
-## T2b. Optional v3
+## T2b. Optional v3 (Phase 6b clean-decimation prior)
 
-Not present at run time (Phase 6b chain not finished).
+v3. CHB-MIT: 23 patients, 19901 windows (4638 ictal), 18 channels, 5 patient folds, pretraining seeds [0, 1, 2, 3, 4, 5, 6, 7], probe seeds [0, 1, 2]; real exponent 1.142; Siena: 14 patients, 3413 windows (768 ictal), 19 channels, 5 patient folds, pretraining seeds [0, 1, 2, 3, 4, 5, 6, 7], probe seeds [0, 1, 2]; real exponent 1.306. AUROC is the per-patient AUROC averaged over patients; joint CI = bootstrap over patients and pretraining seeds together; patient-only CI = bootstrap over patients.
+
+| Pretraining corpus | CHB-MIT AUROC [joint CI] | seed sd | Siena AUROC [joint CI] | seed sd | CHB-MIT bacc [joint CI] | Siena bacc [joint CI] |
+|---|---|---|---|---|---|---|
+| scratch (no pretraining) | 0.691 [0.642, 0.737] | 0.021 | 0.704 [0.643, 0.765] | 0.037 | 0.615 [0.584, 0.646] | 0.618 [0.586, 0.649] |
+| pink 1/f sources through L | 0.704 [0.651, 0.753] | 0.021 | 0.773 [0.726, 0.819] | 0.018 | 0.626 [0.591, 0.659] | 0.666 [0.634, 0.702] |
+| pink sources at the real exponent | 0.717 [0.671, 0.763] | 0.008 | 0.772 [0.718, 0.826] | 0.029 | 0.633 [0.599, 0.667] | 0.668 [0.634, 0.703] |
+| simulator, background only (no patches) | 0.711 [0.660, 0.760] | 0.009 | 0.780 [0.731, 0.827] | 0.022 | 0.634 [0.599, 0.669] | 0.669 [0.637, 0.701] |
+| simulator with its spike and seizure patches | 0.719 [0.675, 0.766] | 0.005 | 0.777 [0.731, 0.821] | 0.013 | 0.635 [0.604, 0.667] | 0.668 [0.638, 0.701] |
+| 9 Hz regime prior from noise | 0.709 [0.659, 0.757] | 0.021 | 0.766 [0.715, 0.816] | 0.012 | 0.631 [0.594, 0.667] | 0.659 [0.624, 0.696] |
+| 9 Hz regime prior, edit path on the simulator windows | 0.723 [0.675, 0.771] | 0.016 | 0.774 [0.726, 0.823] | 0.015 | 0.637 [0.603, 0.672] | 0.669 [0.638, 0.701] |
+| alpha-tamed prior from noise | 0.718 [0.669, 0.765] | 0.015 | 0.778 [0.731, 0.824] | 0.015 | 0.634 [0.600, 0.667] | 0.667 [0.636, 0.704] |
+| real interictal EEG of the training-fold patients | 0.763 [0.719, 0.806] | 0.009 | 0.798 [0.756, 0.838] | 0.014 | 0.659 [0.629, 0.689] | 0.675 [0.651, 0.700] |
+
+Pre-registered contrasts:
+
+| Contrast | CHB-MIT AUROC diff [joint CI] | patient-only CI | seeds | patients a>b | CHB-MIT bacc diff [joint CI] | Siena AUROC diff [joint CI] | patient-only CI | seeds | patients a>b | Siena bacc diff [joint CI] |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sim + patches minus pink@real | +0.002 [-0.020, +0.023] | [-0.016, +0.019] | 4/8 positive | 13/23 | +0.002 [-0.011, +0.016] | +0.005 [-0.024, +0.037] | [-0.010, +0.020] | 4/8 positive | 6/14 | +0.000 [-0.020, +0.023] |
+| sim + patches minus sim, no patches | +0.008 [-0.012, +0.032] | [-0.009, +0.028] | 5/8 positive | 11/23 | +0.001 [-0.011, +0.015] | -0.003 [-0.023, +0.018] | [-0.011, +0.006] | 5/8 negative | 6/14 | -0.000 [-0.016, +0.018] |
+| 9 Hz/noise minus sim + patches | -0.009 [-0.038, +0.013] | [-0.028, +0.007] | 5/8 negative | 11/23 | -0.004 [-0.022, +0.012] | -0.011 [-0.034, +0.010] | [-0.024, +0.001] | 6/8 negative | 4/14 | -0.009 [-0.024, +0.005] |
+| 9 Hz/edit minus sim + patches | +0.004 [-0.014, +0.022] | [-0.006, +0.015] | 5/8 positive | 14/23 | +0.002 [-0.011, +0.015] | -0.003 [-0.025, +0.016] | [-0.016, +0.007] | 4/8 positive | 8/14 | +0.000 [-0.015, +0.015] |
+| real interictal minus pink@real | +0.046 [+0.021, +0.072] | [+0.022, +0.071] | 8/8 positive (all agree) | 19/23 | +0.026 [+0.007, +0.046] | +0.026 [-0.012, +0.068] | [+0.003, +0.057] | 6/8 positive | 11/14 | +0.007 [-0.022, +0.034] |
+
+Other contrasts in the files:
+
+| Contrast | CHB-MIT AUROC diff [joint CI] | patient-only CI | seeds | patients a>b | CHB-MIT bacc diff [joint CI] | Siena AUROC diff [joint CI] | patient-only CI | seeds | patients a>b | Siena bacc diff [joint CI] |
+|---|---|---|---|---|---|---|---|---|---|---|
+| pink minus scratch | +0.013 [-0.016, +0.040] | [-0.003, +0.030] | 5/8 positive | 17/23 | +0.011 [-0.010, +0.031] | +0.069 [+0.030, +0.112] | [+0.040, +0.097] | 8/8 positive (all agree) | 12/14 | +0.048 [+0.020, +0.081] |
+| pink@real minus scratch | +0.027 [+0.001, +0.050] | [+0.009, +0.043] | 8/8 positive (all agree) | 18/23 | +0.018 [+0.001, +0.033] | +0.068 [+0.027, +0.115] | [+0.048, +0.088] | 7/8 positive | 13/14 | +0.050 [+0.025, +0.081] |
+| sim + patches minus pink | +0.015 [-0.008, +0.038] | [+0.001, +0.031] | 6/8 positive | 16/23 | +0.010 [-0.005, +0.025] | +0.004 [-0.023, +0.029] | [-0.012, +0.022] | 4/8 positive | 8/14 | +0.003 [-0.018, +0.022] |
+| sim, no patches minus pink@real | -0.006 [-0.026, +0.010] | [-0.021, +0.007] | 7/8 negative | 12/23 | +0.001 [-0.010, +0.011] | +0.008 [-0.022, +0.039] | [-0.004, +0.020] | 5/8 positive | 9/14 | +0.001 [-0.018, +0.019] |
+| 9 Hz/noise minus pink@real | -0.008 [-0.033, +0.014] | [-0.027, +0.008] | 6/8 negative | 13/23 | -0.002 [-0.017, +0.013] | -0.006 [-0.032, +0.021] | [-0.018, +0.005] | 5/8 negative | 8/14 | -0.009 [-0.027, +0.010] |
+| 9 Hz/edit minus 9 Hz/noise | +0.014 [-0.013, +0.040] | [-0.001, +0.032] | 6/8 positive | 14/23 | +0.006 [-0.011, +0.022] | +0.008 [-0.012, +0.027] | [-0.001, +0.015] | 5/8 positive | 9/14 | +0.009 [-0.006, +0.027] |
+| 9 Hz/edit minus pink@real | +0.006 [-0.017, +0.027] | [-0.009, +0.021] | 5/8 positive | 14/23 | +0.004 [-0.011, +0.018] | +0.001 [-0.026, +0.030] | [-0.009, +0.013] | 4/8 positive | 7/14 | +0.001 [-0.021, +0.019] |
+| alpha-tamed/noise minus 9 Hz/noise | +0.009 [-0.012, +0.032] | [-0.007, +0.025] | 5/8 positive | 13/23 | +0.003 [-0.011, +0.019] | +0.011 [-0.008, +0.031] | [-0.001, +0.024] | 5/8 positive | 10/14 | +0.008 [-0.007, +0.023] |
+| alpha-tamed/noise minus pink@real | +0.001 [-0.017, +0.021] | [-0.013, +0.015] | 5/8 positive | 12/23 | +0.001 [-0.010, +0.014] | +0.005 [-0.024, +0.036] | [-0.010, +0.023] | 4/8 positive | 7/14 | -0.001 [-0.022, +0.021] |
+| real interictal minus sim + patches | +0.045 [+0.018, +0.071] | [+0.020, +0.069] | 8/8 positive (all agree) | 16/23 | +0.024 [+0.003, +0.045] | +0.021 [-0.009, +0.052] | [-0.002, +0.047] | 6/8 positive | 10/14 | +0.006 [-0.023, +0.030] |
+| real interictal minus 9 Hz/edit | +0.041 [+0.011, +0.070] | [+0.017, +0.065] | 8/8 positive (all agree) | 16/23 | +0.022 [-0.001, +0.045] | +0.025 [-0.008, +0.060] | [-0.002, +0.056] | 7/8 positive | 10/14 | +0.006 [-0.022, +0.031] |
 
 ## T2c. First run (before the Siena 50 Hz fix; three seeds, patient-only CIs)
 
