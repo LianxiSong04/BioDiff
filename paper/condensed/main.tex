@@ -1,0 +1,263 @@
+\documentclass[10pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+
+\setlength{\emergencystretch}{2em}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{1.2em}
+\renewcommand{\arraystretch}{1.08}
+\newcommand{\uV}{\,\ensuremath{\mu}V}
+\newcommand{\ci}[2]{\ensuremath{[#1,\,#2]}}
+\makeatletter
+\newcommand{\tabinput}[1]{\@@input #1.tex }
+\makeatother
+
+\title{\textbf{The lead field does the work:\\ a shaped-noise control for synthetic EEG pretraining}}
+\author{[Authors and affiliations to be filled]}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Encoders are pretrained on simulated EEG, and a reported transfer gain is usually credited to the simulator's biology. We test that attribution with a control that has no biology: independent $1/f$ noise on 448 cortical parcels, projected through the head model's lead field. Against it we set the strongest biophysical pipeline we could build: Jansen--Rit neural masses on a connectome, a diffusion prior trained on them, refinement of that prior on real scalp EEG in the subspace the electrodes observe, and three successive recalibrations of the simulator. Every arm pretrains the same masked autoencoder and is scored with a frozen linear probe on real data, with paired, subject-level and seed-aware confidence intervals. On sex and age in children's resting EEG (21 held-out subjects) the control reaches balanced accuracy 0.803 and Pearson $r$ 0.520; real-data pretraining ties it, the first two simulator generations fall below it, and the spectrally calibrated generations reach parity and never exceed it. On seizure detection across held-out patients in two clinical databases (23 and 14 patients) every synthetic arm lies within about 0.01 AUROC of the control, the simulator's epileptiform patches add nothing, and real interictal EEG beats every synthetic arm on one database and leads on the other, so the test is not saturated. Gains in measured realism never became gains in transfer. For this encoder and pretext, the volume conductor and a $1/f$ spectrum supply the utility of synthetic EEG pretraining. Any study that reports a gain from simulated EEG should include this control.
+\end{abstract}
+
+\section{Introduction}
+
+Simulated EEG offers unlimited windows with exact labels, and it is increasingly used to pretrain encoders before they see real recordings~\cite{banville2021,kostas2021,yang2023,jiang2024}. Simulators differ widely in how much physics they carry: coloured noise through a head model~\cite{haufe2019}, neural mass models coupled on a connectome~\cite{jansen1995,wendling2002,david2003,sanzleon2013,sun2022}, and generative models trained on simulation and tuned on real data. When such a corpus improves a downstream score, three ingredients could be responsible. The volume conductor fixes the spatial correlation between channels. The source spectrum fixes the temporal statistics. The neural dynamics add oscillators, coupling and events on top. Papers that report a gain rarely separate the three.
+
+We separate them with a control that keeps the first two ingredients and removes the third. Independent $1/f^{e}$ time series are drawn on each of 448 cortical parcels and projected through the same lead field the simulator uses. The control has no coupling, no oscillators and no events, and it costs a matrix multiplication. We use it at a fixed exponent of 1 (the \emph{pink control}) and at the aperiodic exponent of the real target corpus (the \emph{matched control}).
+
+Against this control we tested a biophysical pipeline built to be as strong as we could make it: a Jansen--Rit simulator with labelled epileptiform patches, a diffusion prior over cortical sources trained on it, refinement of that prior on real scalp EEG restricted to the observable subspace of the lead field, and sampling either from noise or by editing noised simulator sources. The simulator was recalibrated three times after the control first beat it. Every corpus pretrains the same small masked autoencoder on 1,024 windows, and a frozen linear probe is scored on real EEG: sex and age in children from the Healthy Brain Network (HBN), and seizure detection across held-out patients in the CHB-MIT and Siena databases.
+
+The outcome is consistent across targets. The first two simulator generations pretrain worse than the pink control. The two spectrally calibrated generations reach parity with it and with real-data pretraining, and no arm exceeds it. On seizure detection, a target chosen because the lead field alone should not serve it, every synthetic arm ties the matched control, the simulator with its spike and seizure patches ties the same simulator without them, and real interictal EEG pretrains better. Improvements in measured realism (maximum mean discrepancy, aperiodic exponent, alpha peak) did not predict transfer beyond one coarse threshold.
+
+Our contributions are:
+\begin{enumerate}
+\setlength{\itemsep}{0pt}
+\item A shaped-noise-through-lead-field control for synthetic EEG pretraining, with a paired evaluation protocol whose intervals resample subjects (or patients) and pretraining seeds.
+\item A falsification of our own biophysical pipeline by that control on three real targets, with intervals tight enough to exclude moderate effects.
+\item A mechanism for each result: on resting EEG, an excessive simulated alpha peak makes the pretext task easy and uninformative; on seizure detection, the simulated patches reach the scalp but carry no distinguishing morphology at a 2\,s window, and the strongest ictal cue is amplitude, which standard window normalization removes.
+\item Evidence that realism metrics are not a proxy for pretraining utility.
+\end{enumerate}
+
+\section{Related work}
+
+\textbf{Simulating EEG.} Neural mass models of the Jansen--Rit family are a standard source model for simulated EEG and for epileptiform activity~\cite{jansen1995,wendling2002,david2003}, and whole-brain platforms couple them on a connectome~\cite{sanzleon2013}. Forward models built from boundary-element head models map sources to electrodes~\cite{hamalainen1993,gramfort2013}. Training on neural-mass simulations has been used for source imaging~\cite{sun2022}. Pink-noise sources projected through a lead field are a long-standing device for benchmarking EEG analysis methods~\cite{haufe2019}; we use the same construction as a pretraining control.
+
+\textbf{Self-supervised EEG encoders.} Masked reconstruction~\cite{he2022}, contrastive learning~\cite{chen2020,banville2021,kostas2021} and large-corpus pretraining~\cite{yang2023,jiang2024} supply the encoder and pretext tasks. Transfer from simulation to real data is the EEG instance of the sim-to-real problem, for which randomizing over simple simulators is a standard approach~\cite{tobin2017}.
+
+\textbf{Generative machinery.} The prior is a diffusion model~\cite{ho2020} with EDM preconditioning~\cite{karras2022}; editing by partial noising follows SDEdit~\cite{meng2022}; posterior sampling through the lead field follows diffusion posterior sampling~\cite{chung2023}; and the refinement combines expectation--maximization training of diffusion priors from indirect observations~\cite{rozet2024} with a range--null decomposition~\cite{wang2023}. Retraining generative models on their own output can degrade them~\cite{shumailov2024,alemohammad2024}, which motivates the collapse test in Appendix~\ref{app:secondary}.
+
+\section{Methods}
+
+\subsection{The control}
+
+For a montage with lead field $L \in \mathbb{R}^{m \times 448}$, the control draws an independent series on each parcel by shaping white noise to a $1/f^{e}$ power spectrum (zero DC), forms $x = L s$, and scales each window so that its median per-channel standard deviation equals that of the real pretraining corpus. The \emph{pink control} uses $e = 1$. The \emph{matched control} uses the aperiodic exponent of the real corpus (1.72 for HBN, 1.14 for CHB-MIT, 1.31 for Siena). The exponent is the negative slope of a log--log fit to the mean Welch spectrum over 2--45\,Hz with the theta, alpha and beta bands excluded~\cite{donoghue2020}, and the \emph{alpha peak} is the largest residual above that line in 8--13\,Hz, in $\log_{10}$ units. A third diagnostic arm, the \emph{tilted prior}, applies a fixed filter that tilts the diffusion prior's samples to the real exponent without any further modelling.
+
+\subsection{The biophysical pipeline}
+
+\textbf{Simulator.} Sources are the 448 parcels of the \texttt{aparc\_sub} parcellation~\cite{khan2018} of the fsaverage template~\cite{fischl1999}. Each parcel is a Jansen--Rit column~\cite{jansen1995} whose pyramidal membrane potential is the parcel's dipole moment, coupled on a geometric surrogate connectome with conduction delays (30\,mm cutoff, 6\,m/s). Integration is stochastic Heun at 0.5\,ms; windows are 2\,s at 250\,Hz. Each window plants one to three focal patches in a spike or seizure regime, and patch membership is the label. A planted patch does not always ignite, so all downstream draws use the \emph{effective-active} mask (patch power above three times the median background power). Each simulator generation produced 8,192 training windows.
+
+\textbf{Lead field.} Lead fields are built per montage with MNE~\cite{gramfort2013} from the fsaverage three-layer boundary-element model, with fixed dipole orientation along the surface normal; a parcel's column is the mean of its vertices' lead fields. All lead fields are average-referenced, so $m$ electrodes give rank $m-1$. For the clinical databases the 19 electrodes of the 10--20 system are differenced into CHB-MIT's 18 bipolar derivations or average-referenced for Siena.
+
+\textbf{Diffusion prior.} One denoiser models windows of 448 parcels by 500 samples: a temporal U-Net with graph convolution over parcel adjacency (1.86\,M parameters), trained with EDM preconditioning~\cite{karras2022} for 6,000 steps. Sampling \emph{from noise} runs 64 Heun steps from $\sigma = 80$. The \emph{edit path}~\cite{meng2022} noises an effective-active simulator window to $\sigma_{\text{edit}} = 4$ and denoises it along the tail of the same schedule, which preserves the focal patch that sampling from noise does not produce (Appendix~\ref{app:secondary}).
+
+\textbf{Refinement on real EEG.} Range--null refinement is expectation--maximization on real scalp windows. The E-step draws a posterior source for each real window by diffusion posterior sampling~\cite{chung2023} through that corpus's lead field. The M-step fine-tunes the denoiser on targets $P_{\text{obs}} s_{\text{post}} + (I - P_{\text{obs}}) s_{\text{sim}}$, where $P_{\text{obs}}$ projects onto the row space of the lead field and $s_{\text{sim}}$ is a simulator window, so that real data can only move the subspace the electrodes observe. The refined prior enters the transfer tests as the edit-path denoiser; we call this arm the \emph{corrector}.
+
+\textbf{Simulator generations.} After the control beat the baseline simulator, we changed only the simulator's background and retrained the prior each time. The \emph{broadband} generation adds independent pink noise (exponent 1.5) to every parcel at 0.3 of the background power. The \emph{alpha-tamed} generation raises that fraction to 0.95 after scaling the background by 0.25. The \emph{9\,Hz} generation instead lowers the Jansen--Rit background gains so that the column resonates at 9\,Hz with a weaker peak, and uses a broadband fraction of 0.6. A fifth, \emph{clean} corpus repeats the 9\,Hz configuration after a simulator defect was fixed (Appendix~\ref{app:defects}).
+
+\subsection{Pretraining and probing}
+
+Every arm supplies 1,024 windows of 2\,s at 250\,Hz under the target montage. The encoder is a three-layer convolutional network (widths 32, 64, 128; stride 2) whose first layer mixes channels. Each window is divided by a single RMS scalar over channels and time, which keeps the topography and removes the overall gain. The pretext is masked-block reconstruction~\cite{he2022}: half of the (channel, 100\,ms block) cells are zeroed and a mirrored decoder reconstructs them (150 epochs, Adam, learning rate $10^{-3}$). The encoder is then frozen. Its embedding is the mean and standard deviation over time of the last feature map, and a linear probe is trained on it: a class-weighted logistic classifier for sex and for seizure detection, and a linear regressor for age. The \emph{scratch} arm probes an untrained encoder. Two further pretexts, a contrastive objective~\cite{chen2020} and a short-horizon forecast, are run on the same corpora and probes (Section~\ref{sec:pretext}).
+
+\subsection{Real data}
+
+\textbf{Sex and age.} HBN resting EEG~\cite{alexander2017} from 136 children (128 channels, 1--45\,Hz, 250\,Hz, average reference) gives 24,424 windows. Twenty-one held-out subjects supply 3,463 test windows; the probe is trained on 4,000 labelled windows from the remaining subjects, and the real-pretraining arm uses 1,024 of their unlabelled windows. Eyes-closed resting EEG from 111 adults in LEMON~\cite{babayan2019} (59 channels) is used for refinement and realism only.
+
+\textbf{Seizure detection.} We use seizure-bearing records of CHB-MIT~\cite{shoeb2009} (23 paediatric patients, 18 bipolar derivations) and Siena~\cite{detti2020} (14 adults, 19 electrodes) from PhysioNet~\cite{goldberger2000}. Annotated seizures give ictal segments; interictal segments are random 40\,s chunks at least 300\,s from any seizure in the same record. Segments are band-passed to 1--45\,Hz, resampled to 250\,Hz and cut into 2\,s windows; windows with a channel above 3\,mV peak-to-peak or a flat channel are dropped, and interictal windows are capped at three times the record's ictal count. The corpora hold 19,901 windows (4,638 ictal) for CHB-MIT and 3,413 (768 ictal) for Siena. The synthetic arms are the two controls; the 9\,Hz simulator with its patches and the same simulator with no patches; the 9\,Hz prior sampled from noise and on the edit path; the alpha-tamed prior; and real pretraining on interictal windows of the training-fold patients.
+
+\subsection{Statistics}
+
+On HBN each arm is pretrained with three seeds and probed with three, and the point estimate is the mean over the nine combinations. Confidence intervals are 95\% percentile intervals from 2,000 bootstrap draws over the 21 held-out subjects. All arms share the same draws, so a contrast between two arms is a paired interval. Where a prior was trained with several seeds we report each seed's contrast.
+
+On the seizure target, patients are split into five folds; the probe is trained on four and each patient is scored once, held out. The primary metric is the AUROC within each patient, averaged over patients. Each arm is pretrained with eight seeds and probed with three. The intervals resample patients and pretraining seeds jointly, because we found that the pretraining seed moves small contrasts by as much as the patient sample does (Section~\ref{sec:limits}). We describe two arms as at \emph{parity} when the paired interval includes zero; the interval's width states what size of effect is excluded.
+
+\section{Results}
+
+\subsection{Sex and age: the control sets the bar}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Transfer to real HBN sex and age (3,463 windows from 21 held-out subjects) after masked-reconstruction pretraining on each corpus. Exponent and alpha peak describe the pretraining corpus under the HBN montage; loss is the final masked-reconstruction loss. Intervals are 95\% subject-level bootstrap intervals; the alpha-tamed row is the mean over three prior training seeds with the standard deviation across seeds. All priors are sampled from noise.}
+\label{tab:hbn}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Pretraining corpus & Exponent & Alpha peak & Loss & Sex (balanced acc.) & Age (Pearson $r$) \\
+\midrule
+\tabinput{tables/tab1_hbn}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_hbn_contrasts.pdf}
+\caption{Each simulator generation against the pink control on HBN. Points are the paired difference (prior sampled from noise minus control) with 95\% subject-level intervals; the last row is real-data pretraining minus the control. The alpha-peak column is the corpus's peak above its aperiodic line in $\log_{10}$ units. The deficit closes as the simulated alpha peak approaches the real one, and no generation exceeds the control.}
+\label{fig:hbn}
+\end{figure}
+
+Table~\ref{tab:hbn} gives every arm and Figure~\ref{fig:hbn} the paired contrasts. The pink control improves on the untrained encoder by $+0.093$ \ci{+0.019}{+0.180} in sex balanced accuracy and $+0.186$ \ci{+0.094}{+0.256} in age correlation. Pretraining on real HBN windows does not beat it: real minus control is $-0.018$ \ci{-0.062}{+0.014} on sex and $-0.008$ \ci{-0.083}{+0.041} on age.
+
+\textbf{Baseline and broadband generations lose.} The baseline prior scores below the pink control with intervals that exclude zero, $-0.072$ \ci{-0.118}{-0.028} on sex and $-0.100$ \ci{-0.170}{-0.034} on age. The broadband generation halves the gap ($-0.038$ \ci{-0.077}{-0.006} and $-0.071$ \ci{-0.130}{-0.030}) and is at parity with the matched control ($-0.022$ \ci{-0.058}{+0.009}, $-0.042$ \ci{-0.095}{+0.000}).
+
+\textbf{Calibrated generations reach parity, not more.} The alpha-tamed prior's contrast against the pink control includes zero in each of three training seeds: $+0.001$ \ci{-0.014}{+0.015}, $-0.021$ \ci{-0.048}{+0.004} and $+0.002$ \ci{-0.018}{+0.019} on sex, and $+0.031$ \ci{-0.007}{+0.064}, $-0.021$ \ci{-0.056}{+0.017} and $-0.020$ \ci{-0.047}{+0.008} on age. The 9\,Hz prior gives $-0.013$ \ci{-0.060}{+0.020} and $-0.022$ \ci{-0.059}{+0.019}, and its clean retrain $-0.011$ \ci{-0.043}{+0.013} and $-0.001$ \ci{-0.029}{+0.022}. These intervals exclude a simulator advantage beyond about 0.02 on sex and 0.06 on age.
+
+\textbf{Refinement and the edit path add nothing.} With the sampling path held fixed, replacing the base prior by the refined one changes transfer within noise in all three generations in which it was run: $-0.011$ \ci{-0.032}{+0.003} on sex and $-0.009$ \ci{-0.070}{+0.063} on age for the baseline, $-0.003$ \ci{-0.021}{+0.021} and $+0.039$ \ci{-0.003}{+0.080} for the broadband generation, and $+0.004$ \ci{-0.028}{+0.033} and $-0.003$ \ci{-0.040}{+0.020} for the alpha-tamed generation. The edit path helped the baseline prior slightly on sex ($+0.025$ \ci{+0.005}{+0.043}) and was otherwise within noise once its starting windows were drawn without replacement, apart from a residual $-0.022$ \ci{-0.044}{-0.005} on sex in one of the three alpha-tamed seeds.
+
+\textbf{The mechanism is the alpha peak.} The baseline corpus has an alpha peak 2.91 $\log_{10}$ units above its aperiodic line, against 0.37 in real HBN, on a steep spectrum (exponent 2.45 against 1.72). A signal dominated by one narrowband rhythm is easy to reconstruct under a mask: the baseline prior's samples train to a loss of 0.086, the pink control to 0.182 and real EEG to 0.282 (Table~\ref{tab:hbn}). The easy corpora transfer worst (Figure~\ref{fig:realism}, right column). The slope is not the cause: tilting the baseline prior's samples to the real exponent while leaving the peak in place changes nothing ($0.000$ \ci{-0.036}{+0.038} on sex, $-0.025$ \ci{-0.055}{+0.007} on age). We traced the excess to each Jansen--Rit background column's own resonance, not to coherence between columns, so only replacing most of the background power with broadband noise, or moving the column to a less resonant regime, reduces it. Each retrain that did so raised the pretext loss and closed the gap. None produced a surplus.
+
+\subsection{Seizure detection: parity with the control, and real data wins}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Seizure detection across held-out patients: per-patient AUROC averaged over patients, with 95\% intervals from a joint bootstrap over patients and eight pretraining seeds.}
+\label{tab:seizure}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Pretraining corpus & CHB-MIT (23 patients) & Siena (14 patients) \\
+\midrule
+\tabinput{tables/tab2_seizure}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig2_seizure_contrasts.pdf}
+\caption{Seizure detection: each arm minus the matched control, with joint patient-and-seed 95\% intervals. Open markers repeat the simulator and 9\,Hz-prior arms with the clean corpus and the prior retrained on it (Appendix~\ref{app:defects}). Every synthetic arm is at parity with shaped noise; real interictal EEG is above it on CHB-MIT and leads on Siena.}
+\label{fig:seizure}
+\end{figure}
+
+Sex and age in resting EEG may be decodable from topography and spectrum alone, which would favour the control by construction. Seizure detection is a target on which the simulator's labelled spike and seizure patches should matter. Table~\ref{tab:seizure} and Figure~\ref{fig:seizure} give the results.
+
+\textbf{The simulator ties shaped noise.} The simulator with patches minus the matched control is $+0.000$ \ci{-0.025}{+0.028} on CHB-MIT and $-0.008$ \ci{-0.033}{+0.017} on Siena. The diffusion priors sit on the simulator: sampled from noise or on the edit path, the 9\,Hz prior is within 0.009 of the simulator on both databases, and the alpha-tamed prior is $+0.001$ \ci{-0.017}{+0.021} and $+0.005$ \ci{-0.024}{+0.036} from the control.
+
+\textbf{The epileptiform patches add nothing.} The simulator with patches minus the same simulator without them is $+0.004$ \ci{-0.021}{+0.029} on CHB-MIT and $-0.019$ \ci{-0.046}{+0.006} on Siena, where the patch-free simulator is the best synthetic arm.
+
+\textbf{The test is not saturated.} Real interictal EEG minus the matched control is $+0.046$ \ci{+0.021}{+0.072} on CHB-MIT, positive in all eight seeds and in 19 of 23 patients. On Siena it is $+0.026$ \ci{-0.012}{+0.068}, positive in 11 of 14 patients, with an interval that excludes zero only if seeds are not resampled. Synthetic pretraining is still worth having: the controls beat the untrained encoder by about 0.07 on Siena ($+0.068$ \ci{+0.027}{+0.115} for the matched control) and by $+0.027$ \ci{+0.001}{+0.050} on CHB-MIT.
+
+\subsection{Why the simulator adds nothing on seizures}
+\label{sec:audit}
+
+\begin{table}[t]
+\centering
+\small
+\caption{What separates ictal from interictal 2\,s windows. Hand-made features are scored under the same patient folds and linear probe as the encoders (per-patient AUROC, 95\% patient-level intervals). Amplitude-free features are computed on RMS-normalized windows: per-channel relative band powers, per-channel power share, line length, aperiodic exponent and alpha peak. Encoder rows repeat Table~\ref{tab:seizure}.}
+\label{tab:features}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Input to the linear probe & CHB-MIT & Siena \\
+\midrule
+\tabinput{tables/tab3_features}
+\bottomrule
+\end{tabular}
+\end{table}
+
+We audited the simulated and real windows to find out what a neural mass model puts into a 2\,s window that shaped noise does not, and whether the encoder could use it.
+
+\textbf{The patches reach the scalp.} The effective patches carry a median 23\% of a simulated window's scalp energy under the CHB-MIT montage and 24\% under Siena's, and 61\% and 60\% on the best channel. Volume conduction does not hide them.
+
+\textbf{They carry no distinguishing morphology at 2\,s.} At this time scale a Jansen--Rit spike or seizure regime is a smooth rhythmic oscillation: the median source-level excess kurtosis of an effective patch is $-0.77$. The real windows are not spiky either. The median maximum-channel excess kurtosis is 2.02 for ictal and 2.29 for interictal windows on CHB-MIT (2,000 windows per class), and 2.27 and 2.28 on Siena. Waveform sharpness does not separate the classes at this window length, and the simulator does not produce it.
+
+\textbf{The strongest cue is amplitude, which normalization removes.} Per-window log-RMS alone separates the classes at a per-patient AUROC of 0.817 on CHB-MIT and 0.862 on Siena (Table~\ref{tab:features}); the median ictal RMS is 82.5\uV{} against 37.2\uV{} interictal on CHB-MIT and 24.9\uV{} against 9.7\uV{} on Siena. The encoder divides every window by its RMS, so this cue reaches no arm. Amplitude-free hand-made features score 0.680 on CHB-MIT, just below the synthetically pretrained encoders, and 0.787 on Siena, level with them; adding log-RMS to those features exceeds the real-pretrained encoder on both databases. Appending log-RMS to the frozen embeddings (one seed) lifts every pretrained arm to 0.85--0.87 on CHB-MIT and 0.86--0.90 on Siena and leaves the simulator at or below the matched control ($+0.007$ \ci{-0.004}{+0.020} and $-0.028$ \ci{-0.056}{-0.008}). The amplitude cue adds to what the encoder learned, and from the simulator it learned no more than from shaped noise.
+
+\textbf{Spectral mismatch is not the handicap.} The simulator corpus is spectrally farther from real interictal EEG than the matched control is (exponent 1.62 and alpha peak $+0.76$, against 1.14 and $-0.24$ for CHB-MIT). On CHB-MIT, filtering both corpora to the real power spectrum leaves them tied at 0.723 and 0.723; shaping pink sources to the simulator's spectrum also ties, 0.715 against 0.719 (three seeds each). Across the seven synthetic arms the rank correlation between log-spectral distance to real interictal EEG and AUROC is $+0.29$ on CHB-MIT and $-0.25$ on Siena, opposite in sign and neither distinguishable from zero.
+
+\subsection{Realism does not predict utility}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig3_realism_utility.pdf}
+\caption{Transfer on HBN against two measures of spectral realism of the pretraining corpus (left, centre) and against the masked-reconstruction loss it trains to (right). Each point is one pretraining corpus: every sampling arm (from noise, edit path, corrector, tilted) of every simulator generation, the two controls, and real HBN. The dotted line is the untrained encoder. The pink control is far from real data in exponent, has no alpha peak, and transfers as well as real EEG; the only ordering is that corpora with a large alpha excess, which are also the easiest to reconstruct, transfer worst.}
+\label{fig:realism}
+\end{figure}
+
+The refinement does what it was built to do. Against held-out real subjects, the corrector lowers the kernel maximum mean discrepancy~\cite{gretton2012} of generated scalp EEG from 3,127 to 2,026 times the real-versus-real null on LEMON and the aperiodic-exponent error from 0.81 to 0.48, and each simulator generation lowered both further (corrector MMD 2,026, 1,493 and 1,396 times null across the first three generations). None of these gains was followed by a transfer gain over the control. At a fixed sampling path the corrector transfers within noise of its base prior in every generation. Figure~\ref{fig:realism} shows the pattern across all arms: the pink control differs from real HBN by 0.71 in exponent and has no alpha peak at all, and it transfers as well as real EEG, while the matched control is closer in exponent and scores no higher. The only ordering is coarse. Corpora whose alpha peak exceeds the real one by about two $\log_{10}$ units lose; corpora near the real peak tie. Even the best corpus remains far from real data by the two-sample test (about 1,400 times the null), so realism was never closed, and closing it was not what transfer required.
+
+\subsection{The verdict depends on the pretext}
+\label{sec:pretext}
+
+The tie between the pink control and real pretraining is specific to masked reconstruction. Under a contrastive pretext tuned so that its loss does not saturate, real pretraining beats the pink control on sex in each of three runs ($+0.053$ \ci{+0.010}{+0.096}, $+0.061$ \ci{+0.010}{+0.118}, $+0.055$ \ci{+0.002}{+0.118}), and the prior sampled from noise lies between them, never below the control ($+0.018$ \ci{-0.028}{+0.056}, $+0.016$ \ci{-0.018}{+0.053}, $+0.036$ \ci{-0.001}{+0.092}). Under a short-horizon forecast every arm transfers weakly (sex 0.69--0.75, age 0.35--0.42). Masked reconstruction gives the strongest transfer overall (real pretraining 0.785 on sex and 0.512 on age, against 0.80 and 0.41 contrastive and 0.72 and 0.42 forecast), and it is the only pretext under which the control beats a simulator.
+
+\section{Discussion}
+
+\textbf{What the encoder learns.} The measurements bound what a masked-reconstruction encoder takes from 2\,s of amplitude-normalized scalp EEG. It takes the spatial covariance that the lead field imposes: the lead field alone reproduces the channel-covariance structure of real recordings (agreement 0.86 on LEMON and 0.92 on HBN, unchanged by refinement), and in a simulated task scrambling the topography of the pretraining corpus pushed transfer below the untrained encoder. It takes spectral shape, to the extent that the pretext is not made trivial by a dominant rhythm. Amplitude is removed by construction. Waveform morphology, which a neural mass model could in principle add, neither distinguishes the real classes at this window length nor is produced by the simulator. On three real targets we found nothing larger than the intervals (about 0.03 AUROC on seizure detection, 0.02 to 0.06 on sex and age) for the simulator to supply beyond what shaped noise already carries.
+
+\textbf{Parity is not equivalence.} We did not run an equivalence test with a pre-specified margin. The claim is that the intervals exclude moderate advantages for the biophysical arms, and that across every retrain of the prior, two sampling paths and a refinement loop no arm moved reliably above the control.
+
+\textbf{Real data behaves differently on the two kinds of target.} On sex and age under masked reconstruction, a head model and a $1/f$ spectrum gave all the transfer that real pretraining gave. On seizure detection real interictal EEG gave more. The audit does not identify what real pretraining supplies there; it shows only that it is neither amplitude nor spike morphology. This residual is the natural target for a simulator that wants to earn its place.
+
+\textbf{Recommendations.} A study that reports a pretraining gain from synthetic EEG should include shaped noise through the same lead field as a control, with an exponent-matched variant, and report paired contrasts against it. Intervals should resample subjects or patients and should include the pretraining seed. Realism metrics should be reported as realism, not as evidence of utility.
+
+\section{Limitations}
+\label{sec:limits}
+
+\textbf{One encoder, one decisive pretext.} We tested a small convolutional masked autoencoder. Larger encoders, longer windows or objectives that preserve amplitude may use what this one cannot, and Section~\ref{sec:pretext} shows that the ranking of real data against the control already depends on the pretext.
+
+\textbf{Amplitude normalization.} Per-window normalization removes the strongest ictal cue for every arm. Restoring it post hoc did not help the simulator (Section~\ref{sec:audit}), but an encoder pretrained on unnormalized windows was not tested.
+
+\textbf{Data.} The head model is a population template for every subject. Sex and age rest on one dataset and 21 held-out subjects. On Siena the amplitude cap removed 14\% of candidate ictal windows against 2\% of interictal ones, so its ictal class is trimmed at the high-amplitude end. The synthetic source draws are shared between the two seizure databases (re-projected through each lead field), so the two seizure results are not independent on the synthetic side. Two parts of the audit in Section~\ref{sec:audit} were run on the first ingest and its corpora and were not repeated: the restored-amplitude probe (one pretraining seed) and the two spectrum-matching counterfactuals (CHB-MIT only).
+
+\textbf{Seeds.} The pretraining seed is a variance source that we initially underestimated. The first alpha-tamed seed showed an age advantage of $+0.060$ \ci{+0.002}{+0.114} over the matched control that two further seeds did not reproduce ($+0.008$ and $+0.009$, both intervals including zero). On Siena the patches contrast excludes zero when only patients are resampled (\ci{-0.038}{-0.002}) and includes it when seeds are resampled too. The HBN intervals resample subjects only and are reported per seed; several priors there have a single training seed.
+
+\textbf{Scope of the negative.} The result concerns pretraining utility. It does not show that neural mass models are poor models of EEG, and it does not cover tasks defined in source space, where the simulator's labels have no shaped-noise counterpart.
+
+\section{Conclusion}
+
+Shaped noise through a lead field is a free control that our biophysical simulator, diffusion prior and real-data refinement did not beat on any of three real targets. For a masked autoencoder on short, normalized windows, the volume conductor and a broadband spectrum carry the benefit of synthetic EEG pretraining. Realism metrics did not track it, and real data still held an advantage on the clinical target that no synthetic arm captured. A simulator's contribution should be measured against this control before biology is credited.
+
+\section*{Data and code availability}
+
+All real datasets are public (HBN, LEMON, and CHB-MIT and Siena through PhysioNet). The code repository contains the simulator, the diffusion prior, the refinement, the control and every analysis script; each number in this paper is read from a result file that the scripts regenerate, and the tables and figures are rebuilt from those files by a single script. [Repository URL to be added.]
+
+\appendix
+
+\section{Secondary results from the biophysical pipeline}
+\label{app:secondary}
+
+These results describe the generative pipeline itself. They do not change the conclusions on transfer.
+
+\textbf{Identifiability.} The simulated source distribution has a participation-ratio dimension of about 355 in 448 parcels, above the rank of every montage up to 128 channels, so scalp data cannot identify the full prior. A single 64-channel lead field leaves 84\% of source variance unobserved. Twelve montages together reach a union rank of 380 and leave 14.5\%, with a common null space concentrated in deep midline cortex.
+
+\textbf{Source imaging is a negative.} Diffusion posterior sampling with the baseline prior fits simulated scalp data to the noise floor and still localizes near chance (detection AUC 0.570 against chance 0.460 and 0.928 for sLORETA~\cite{pascualmarqui2002} on the same windows). The cause is a diffuse prior: sources sampled from noise have a maximum-to-median parcel power ratio of 7.9 against 41.0 in the simulator. This is not a capacity limit. The denoiser reconstructs a noised focal source almost exactly, and a location-conditioned variant places the peak inside the requested patch in 98.8\% of samples (chance 0.4\%). The prior can build a focal source but does not choose where to put one, which is why the edit path, which inherits the location from a simulator window, is the generation path used here.
+
+\textbf{Refinement improves measured realism.} On real LEMON EEG, range--null refinement reduced the scalp log-spectral distance from 3.23 to 2.41, where unconstrained EM reached 3.04 and shrank its output in the unobserved subspace by 14\% (one seed, 48 windows). Adding the 128-channel HBN montage widens the observed subspace from rank 58 to rank 185, but joint refinement on adults and children required a per-population conditioning layer~\cite{perez2018}, and its trajectory oscillates: endpoints after four iterations were not reproducible across three seeds, while the best iteration per population was.
+
+\textbf{Self-retraining.} Six arms retrained the alpha-tamed prior on their own output for ten generations. No arm collapsed in the classical sense~\cite{shumailov2024,alemohammad2024}. The self-consuming arm inflated its variance by 17\% and lost diversity; unconstrained EM drifted spectrally (exponent error 0.07 to 0.69); range--null refinement ended nearest the simulator in the unobserved subspace (0.97 of the simulator's variance against 0.62--0.85 for the others). Observed and unobserved variance moved together in every arm, however, so the model is not shown to hold the unobserved subspace independently of its overall gain. The pin is established in the training targets, not in the learned model.
+
+\section{Defects found during the study, and the replication}
+\label{app:defects}
+
+Two defects were found while auditing the seizure experiment. Both were fixed and the affected analyses rerun.
+
+\textbf{A decimation transient.} The anti-alias filter zero-padded the Jansen--Rit output before its standing offset was removed, so every window of the 9\,Hz corpus, and every sample of the prior trained on it, began with a step: about 6\% of a window's scalp energy fell in its first three samples, against 0.5\% for real windows. The alpha-tamed corpus was unaffected. The simulator was fixed, the 9\,Hz corpus was re-simulated with its broadband fraction recalibrated to 0.80, and the prior was retrained. The clean prior reproduces every result: on HBN it is at parity with the pink control (Table~\ref{tab:hbn}, Figure~\ref{fig:hbn}); on seizure detection, with every simulator and 9\,Hz-prior arm regenerated, the simulator minus the matched control is $+0.002$ \ci{-0.020}{+0.023} on CHB-MIT and $+0.005$ \ci{-0.024}{+0.037} on Siena, and patches minus no patches is $+0.008$ \ci{-0.012}{+0.032} and $-0.003$ \ci{-0.023}{+0.018} (Figure~\ref{fig:seizure}, open markers). Tables~\ref{tab:hbn} and~\ref{tab:seizure} report the original 9\,Hz prior, with simulator arms drawn from the clean corpus in Table~\ref{tab:seizure}.
+
+\textbf{A mains leak.} The first Siena ingest used a filter whose transition band passed 50\,Hz interference. In that run real pretraining scored below every synthetic arm on Siena ($-0.065$ \ci{-0.112}{-0.021} against the matched control, three seeds, patient-level interval). Narrowing the transition band and re-ingesting both databases reversed this and left the CHB-MIT conclusions unchanged. All seizure results in the main text are from the corrected ingest, with the two exceptions listed in Section~\ref{sec:limits}.
+
+\bibliographystyle{unsrtnat}
+\bibliography{refs}
+
+\end{document}

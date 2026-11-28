@@ -531,6 +531,20 @@ A full draft, built around the control, is in `paper/paper.md` (figures in
 `paper/OPEN_QUESTIONS.md`, the verified corrections in `paper/REVISIONS.md`).
 Every number in it carries an HTML comment naming its result file.
 
+A condensed manuscript for submission (about 4,700 words of main text against
+the draft's 10,000, plus a short appendix) is in `paper/condensed/`: `main.tex`,
+`refs.bib` and the compiled `main.pdf`. Its three tables and three figures are
+rebuilt from the result files by `scripts/33_condensed_figures.py`. Its
+hand-made-feature audit was rerun on the corrected ingest on 2026-11-27
+(`scripts/34_seizure_feature_audit.py`, `runs/phase7/audit/features_*_v2.json`).
+CHB-MIT is unchanged; Siena moved from the first-ingest numbers quoted in
+claim 12 and in `paper/paper.md`: log-RMS alone 0.834 to 0.862, amplitude-free
+features 0.740 to 0.787, both together 0.862 to 0.886, and the correlation of
+spectral distance with AUROC from -0.11 / -0.07 to +0.29 / -0.25 (seven arms,
+neither distinguishable from zero). The restored-amplitude probe and the
+spectrum-matching counterfactuals were not rerun. The bibliography was written
+from memory and needs checking.
+
 ## Pipeline and scripts
 
 Results under `runs/` and corpora under `data/` are gitignored; every number in
@@ -578,6 +592,8 @@ this file was read from those files between 2026-10-08 and 2026-10-16. Run every
 | `30_seizure_ingest.py` | Download (PhysioNet AWS mirror) and window CHB-MIT or Siena scalp EEG into ictal / interictal 2 s windows with the montage spec | `data/{chbmit,siena}/windows*.h5` |
 | `31_focal_transfer.py` | Focal clinical target: pretraining arms through the dataset's lead field, per-patient AUROC under patient cross-validation, joint patient + seed bootstrap | `runs/phase7/focal_{chbmit,siena}*.json` |
 | `32_paper_figures.py` | Rebuild every paper table and figure from the result files (CPU) | `paper/tables/*.md`, `paper/figures/*.png` |
+| `33_condensed_figures.py` | Rebuild the condensed manuscript's tables and figures from the result files (CPU) | `paper/condensed/tables/*.tex`, `paper/condensed/figures/*.pdf` |
+| `34_seizure_feature_audit.py` | Hand-made-feature audit of the seizure target on the corrected ingest: log-RMS and amplitude-free probes, real-window kurtosis, spectral distance against AUROC (CPU) | `runs/phase7/audit/features_{chbmit,siena}_v2.json` |
 
 ## Record: Phases 2 to 3 (July 22 to September 1, 2026)
 
