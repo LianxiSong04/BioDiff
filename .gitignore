@@ -9,6 +9,19 @@ wheels/
 # Virtual environments
 .venv
 
+# Tool caches and local agent state
+.pytest_cache/
+.ruff_cache/
+.claude/
+
+# LaTeX byproducts (paper/condensed keeps main.bbl and main.pdf)
+*.aux
+*.blg
+*.out
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
 # Generated data. The source corpus alone is ~7.3 GB and the cached BEM
 # solution ~240 MB; all of it is reproducible from configs/phase1.yaml via
 # scripts/01_simulate.py, so none of it belongs in git.

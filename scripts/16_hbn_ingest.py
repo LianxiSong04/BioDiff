@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import glob
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -93,7 +94,8 @@ def _windowize(x: np.ndarray, win: int, ptp_uv: float, flat_uv: float) -> np.nda
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--hbn", default="C:/Users/lxs10/HBN_EEG_R1/data")
+    ap.add_argument("--hbn", default=os.environ.get("BIODIFF_HBN_DIR", "data/raw/HBN_EEG_R1/data"),
+                    help="HBN EEG release folder (default: $BIODIFF_HBN_DIR)")
     ap.add_argument("--task", default="RestingState")
     ap.add_argument("--out", default="data/hbn_rest.h5")
     ap.add_argument("--win-sec", type=float, default=2.0)

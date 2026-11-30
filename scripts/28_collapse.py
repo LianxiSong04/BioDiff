@@ -932,7 +932,8 @@ def main() -> None:
     ap.add_argument("--ckpt", default="runs/phase5_alpha/ckpt.pt")
     ap.add_argument("--lemon", default="data/lemon_ec.h5")
     ap.add_argument("--hbn", default="data/hbn_rest.h5")
-    ap.add_argument("--hbn-dir", default="C:/Users/lxs10/HBN_EEG_R1/data")
+    ap.add_argument("--hbn-dir", default=os.environ.get("BIODIFF_HBN_DIR", "data/raw/HBN_EEG_R1/data"),
+                    help="HBN EEG release folder, for the participants table (default: $BIODIFF_HBN_DIR)")
     ap.add_argument("--arms", nargs="+", default=ARMS, choices=ARMS)
     ap.add_argument("--generations", type=int, default=10)
     ap.add_argument("--n-self", type=int, default=48, help="training-set size per generation for EVERY arm (self/mix/self_rn "

@@ -429,7 +429,8 @@ def main() -> None:
     ap.add_argument("--base-ckpt", default="runs/phase1/ckpt.pt")
     ap.add_argument("--cond-ckpt", default="runs/phase3/conditioned_prior.pt")
     ap.add_argument("--hbn", default="data/hbn_rest.h5")
-    ap.add_argument("--hbn-dir", default="C:/Users/lxs10/HBN_EEG_R1/data")
+    ap.add_argument("--hbn-dir", default=os.environ.get("BIODIFF_HBN_DIR", "data/raw/HBN_EEG_R1/data"),
+                    help="HBN EEG release folder, for the participants table (default: $BIODIFF_HBN_DIR)")
     ap.add_argument("--n-pretrain", type=int, default=1024, help="synthetic (and real-UB) pretraining windows")
     ap.add_argument("--n-probe-train", type=int, default=4000)
     ap.add_argument("--epochs", type=int, default=150)

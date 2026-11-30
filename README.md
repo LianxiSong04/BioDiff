@@ -8,6 +8,35 @@ both generate paired data and image sources from scalp. What survived that bet
 is stated below as the thesis, with each claim's status. The original Phase 1
 and 1b write-up is kept verbatim at the end as the record.
 
+## Using this repository
+
+```bash
+uv sync --extra dev                      # Python 3.12, PyTorch from the CUDA 12.4 index
+uv run python -m pytest tests/ -q        # 58 tests, CPU, about half a minute
+```
+
+The condensed manuscript is `paper/condensed/main.pdf`; the long draft with
+per-number provenance is `paper/paper.md`. The scripts are numbered in the
+order the project ran them (table under "Pipeline and scripts"). The code is
+under the MIT license (`LICENSE`).
+
+Not in the repository:
+
+- `data/` and `runs/` are gitignored. They hold the simulated corpora, the
+  checkpoints and every result file the claims and the paper cite. The scripts
+  regenerate them, but a full regeneration is days of GPU time, so the numbers
+  cannot be re-read from a fresh clone without rerunning.
+- The real datasets. CHB-MIT and Siena are fetched by
+  `scripts/30_seizure_ingest.py --download`. LEMON (preprocessed EEG) and HBN
+  (the `HBN_EEG_R1` release) are downloaded by hand from their own sites; point the
+  ingest scripts at them with `--archives` / `--hbn`, or once with the
+  environment variables `BIODIFF_LEMON_DIR` and `BIODIFF_HBN_DIR`. Scripts 22,
+  23, 26 and 28 read the HBN participants table from the same `BIODIFF_HBN_DIR`.
+- The scratch scripts of the claim 12 audit (`runs/phase7/audit/`): patch
+  visibility, the restored-amplitude probe and the spectrum-matching
+  counterfactuals. `scripts/34_seizure_feature_audit.py` is the tracked rerun
+  of the hand-made-feature part.
+
 ## Thesis
 
 BioDiff is diffusion as a learned corrector on a biophysical simulator. A

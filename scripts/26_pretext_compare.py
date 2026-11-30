@@ -410,7 +410,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/phase1.yaml", help="only for the HBN operator (channel order), fs, device")
     ap.add_argument("--hbn", default="data/hbn_rest.h5")
-    ap.add_argument("--hbn-dir", default="C:/Users/lxs10/HBN_EEG_R1/data")
+    ap.add_argument("--hbn-dir", default=os.environ.get("BIODIFF_HBN_DIR", "data/raw/HBN_EEG_R1/data"),
+                    help="HBN EEG release folder, for the participants table (default: $BIODIFF_HBN_DIR)")
     ap.add_argument("--caches", nargs="+", default=["data/phase3/b3_corpora.h5", "data/phase4/b3_corpora.h5"],
                     help="corpus caches written by scripts/23_b3_controls.py (read-only)")
     ap.add_argument("--tags", nargs="+", default=["phase1", "phase4"], help="one short label per cache")

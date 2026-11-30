@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import glob
 import logging
+import os
 import sys
 import tarfile
 import tempfile
@@ -105,7 +106,9 @@ def _windowize(x: np.ndarray, win: int, ptp_uv: float, flat_uv: float,
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--archives", default="C:/Users/lxs10/LEMON_dataset/EEG_Preprocessed/archives")
+    ap.add_argument("--archives",
+                    default=os.environ.get("BIODIFF_LEMON_DIR", "data/raw/LEMON/EEG_Preprocessed/archives"),
+                    help="folder of LEMON preprocessed-EEG archives (default: $BIODIFF_LEMON_DIR)")
     ap.add_argument("--condition", choices=["EC", "EO"], default="EC")
     ap.add_argument("--out", default="data/lemon_ec.h5")
     ap.add_argument("--win-sec", type=float, default=2.0)
