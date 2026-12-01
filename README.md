@@ -18,7 +18,8 @@ uv run python -m pytest tests/ -q        # 58 tests, CPU, about half a minute
 The condensed manuscript is `paper/condensed/main.pdf`; the long draft with
 per-number provenance is `paper/paper.md`. The scripts are numbered in the
 order the project ran them (table under "Pipeline and scripts"). The code is
-under the MIT license (`LICENSE`).
+under the MIT license (`LICENSE`). Author and contact: Lianxi Song,
+<lxs10998@gmail.com>.
 
 Not in the repository:
 
