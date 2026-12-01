@@ -1,6 +1,7 @@
-# BioDiff: the lead field does the work
+# Lead-field-projected 1/f noise matches biophysical simulation for synthetic EEG pretraining
 
-**A shaped-noise control for synthetic EEG pretraining.**
+**BioDiff: code and manuscript for a shaped-noise control of biophysical EEG
+simulators.**
 Paper: [`paper/condensed/main.pdf`](paper/condensed/main.pdf) (13 pages).
 
 Simulated EEG is often used to pretrain neural networks before they see real
@@ -201,8 +202,8 @@ with the literature review.
 
 If you use this work, please cite the manuscript in `paper/condensed/`:
 
-> Lianxi Song. *The lead field does the work: a shaped-noise control for
-> synthetic EEG pretraining.* 2026. https://github.com/LianxiSong04/BioDiff
+> Lianxi Song. *Lead-field-projected 1/f noise matches biophysical simulation
+> for synthetic EEG pretraining.* 2026. https://github.com/LianxiSong04/BioDiff
 
 The code is under the MIT license (see `LICENSE`). Contact: Lianxi Song,
 <lxs10998@gmail.com>.
