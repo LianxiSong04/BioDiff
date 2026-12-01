@@ -8,17 +8,19 @@
 \bibitem[Banville et~al.(2021)Banville, Chehab, Hyv{\"a}rinen, Engemann, and Gramfort]{banville2021}
 Hubert Banville, Omar Chehab, Aapo Hyv{\"a}rinen, Denis-Alexander Engemann, and Alexandre Gramfort.
 \newblock Uncovering the structure of clinical {EEG} signals with self-supervised learning.
-\newblock \emph{Journal of Neural Engineering}, 18:\penalty0 046020, 2021.
+\newblock \emph{Journal of Neural Engineering}, 18\penalty0 (4):\penalty0 046020, 2021.
+\newblock \doi{10.1088/1741-2552/abca18}.
 
 \bibitem[Kostas et~al.(2021)Kostas, Aroca-Ouellette, and Rudzicz]{kostas2021}
 Demetres Kostas, St{\'e}phane Aroca-Ouellette, and Frank Rudzicz.
 \newblock {BENDR}: Using transformers and a contrastive self-supervised learning task to learn from massive amounts of {EEG} data.
 \newblock \emph{Frontiers in Human Neuroscience}, 15:\penalty0 653659, 2021.
+\newblock \doi{10.3389/fnhum.2021.653659}.
 
 \bibitem[Yang et~al.(2023)Yang, Westover, and Sun]{yang2023}
 Chaoqi Yang, M.~Brandon Westover, and Jimeng Sun.
 \newblock {BIOT}: Biosignal transformer for cross-data learning in the wild.
-\newblock In \emph{Advances in Neural Information Processing Systems}, 2023.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~36, pages 78240--78260, 2023.
 
 \bibitem[Jiang et~al.(2024)Jiang, Zhao, and Lu]{jiang2024}
 Wei-Bang Jiang, Li-Ming Zhao, and Bao-Liang Lu.
@@ -28,67 +30,77 @@ Wei-Bang Jiang, Li-Ming Zhao, and Bao-Liang Lu.
 \bibitem[Haufe and Ewald(2019)]{haufe2019}
 Stefan Haufe and Arne Ewald.
 \newblock A simulation framework for benchmarking {EEG}-based brain connectivity estimation methodologies.
-\newblock \emph{Brain Topography}, 32:\penalty0 625--642, 2019.
+\newblock \emph{Brain Topography}, 32\penalty0 (4):\penalty0 625--642, 2019.
+\newblock \doi{10.1007/s10548-016-0498-y}.
 
 \bibitem[Jansen and Rit(1995)]{jansen1995}
 Ben~H. Jansen and Vincent~G. Rit.
 \newblock Electroencephalogram and visual evoked potential generation in a mathematical model of coupled cortical columns.
-\newblock \emph{Biological Cybernetics}, 73:\penalty0 357--366, 1995.
+\newblock \emph{Biological Cybernetics}, 73\penalty0 (4):\penalty0 357--366, 1995.
+\newblock \doi{10.1007/BF00199471}.
 
 \bibitem[Wendling et~al.(2002)Wendling, Bartolomei, Bellanger, and Chauvel]{wendling2002}
 Fabrice Wendling, Fabrice Bartolomei, Jean-Jacques Bellanger, and Patrick Chauvel.
 \newblock Epileptic fast activity can be explained by a model of impaired {GABAergic} dendritic inhibition.
-\newblock \emph{European Journal of Neuroscience}, 15:\penalty0 1499--1508, 2002.
+\newblock \emph{European Journal of Neuroscience}, 15\penalty0 (9):\penalty0 1499--1508, 2002.
+\newblock \doi{10.1046/j.1460-9568.2002.01985.x}.
 
 \bibitem[David and Friston(2003)]{david2003}
 Olivier David and Karl~J. Friston.
 \newblock A neural mass model for {MEG/EEG}: coupling and neuronal dynamics.
-\newblock \emph{NeuroImage}, 20:\penalty0 1743--1755, 2003.
+\newblock \emph{NeuroImage}, 20\penalty0 (3):\penalty0 1743--1755, 2003.
+\newblock \doi{10.1016/j.neuroimage.2003.07.015}.
 
 \bibitem[Sanz~Leon et~al.(2013)Sanz~Leon, Knock, Woodman, Domide, Mersmann, McIntosh, and Jirsa]{sanzleon2013}
 Paula Sanz~Leon, Stuart~A. Knock, M.~Marmaduke Woodman, Lia Domide, Jochen Mersmann, Anthony~R. McIntosh, and Viktor Jirsa.
 \newblock The {Virtual Brain}: a simulator of primate brain network dynamics.
 \newblock \emph{Frontiers in Neuroinformatics}, 7:\penalty0 10, 2013.
+\newblock \doi{10.3389/fninf.2013.00010}.
 
 \bibitem[Sun et~al.(2022)Sun, Sohrabpour, Worrell, and He]{sun2022}
 Rui Sun, Abbas Sohrabpour, Gregory~A. Worrell, and Bin He.
 \newblock Deep neural networks constrained by neural mass models improve electrophysiological source imaging of spatiotemporal brain dynamics.
 \newblock \emph{Proceedings of the National Academy of Sciences}, 119\penalty0 (31):\penalty0 e2201128119, 2022.
+\newblock \doi{10.1073/pnas.2201128119}.
 
 \bibitem[H{\"a}m{\"a}l{\"a}inen et~al.(1993)H{\"a}m{\"a}l{\"a}inen, Hari, Ilmoniemi, Knuutila, and Lounasmaa]{hamalainen1993}
 Matti H{\"a}m{\"a}l{\"a}inen, Riitta Hari, Risto~J. Ilmoniemi, Jukka Knuutila, and Olli~V. Lounasmaa.
 \newblock Magnetoencephalography---theory, instrumentation, and applications to noninvasive studies of the working human brain.
-\newblock \emph{Reviews of Modern Physics}, 65:\penalty0 413--497, 1993.
+\newblock \emph{Reviews of Modern Physics}, 65\penalty0 (2):\penalty0 413--497, 1993.
+\newblock \doi{10.1103/RevModPhys.65.413}.
 
 \bibitem[Gramfort et~al.(2013)Gramfort, Luessi, Larson, Engemann, Strohmeier, Brodbeck, Goj, Jas, Brooks, Parkkonen, and H{\"a}m{\"a}l{\"a}inen]{gramfort2013}
 Alexandre Gramfort, Martin Luessi, Eric Larson, Denis~A. Engemann, Daniel Strohmeier, Christian Brodbeck, Roman Goj, Mainak Jas, Teon Brooks, Lauri Parkkonen, and Matti H{\"a}m{\"a}l{\"a}inen.
 \newblock {MEG} and {EEG} data analysis with {MNE-Python}.
 \newblock \emph{Frontiers in Neuroscience}, 7:\penalty0 267, 2013.
+\newblock \doi{10.3389/fnins.2013.00267}.
 
 \bibitem[He et~al.(2022)He, Chen, Xie, Li, Doll{\'a}r, and Girshick]{he2022}
 Kaiming He, Xinlei Chen, Saining Xie, Yanghao Li, Piotr Doll{\'a}r, and Ross Girshick.
 \newblock Masked autoencoders are scalable vision learners.
-\newblock In \emph{IEEE/CVF Conference on Computer Vision and Pattern Recognition}, 2022.
+\newblock In \emph{IEEE/CVF Conference on Computer Vision and Pattern Recognition}, pages 15979--15988, 2022.
+\newblock \doi{10.1109/CVPR52688.2022.01553}.
 
 \bibitem[Chen et~al.(2020)Chen, Kornblith, Norouzi, and Hinton]{chen2020}
 Ting Chen, Simon Kornblith, Mohammad Norouzi, and Geoffrey Hinton.
 \newblock A simple framework for contrastive learning of visual representations.
-\newblock In \emph{International Conference on Machine Learning}, 2020.
+\newblock In \emph{International Conference on Machine Learning}, volume 119 of \emph{Proceedings of Machine Learning Research}, pages 1597--1607, 2020.
 
 \bibitem[Tobin et~al.(2017)Tobin, Fong, Ray, Schneider, Zaremba, and Abbeel]{tobin2017}
 Josh Tobin, Rachel Fong, Alex Ray, Jonas Schneider, Wojciech Zaremba, and Pieter Abbeel.
 \newblock Domain randomization for transferring deep neural networks from simulation to the real world.
-\newblock In \emph{IEEE/RSJ International Conference on Intelligent Robots and Systems}, 2017.
+\newblock In \emph{IEEE/RSJ International Conference on Intelligent Robots and Systems}, pages 23--30, 2017.
+\newblock \doi{10.1109/IROS.2017.8202133}.
 
 \bibitem[Ho et~al.(2020)Ho, Jain, and Abbeel]{ho2020}
 Jonathan Ho, Ajay Jain, and Pieter Abbeel.
 \newblock Denoising diffusion probabilistic models.
-\newblock In \emph{Advances in Neural Information Processing Systems}, 2020.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~33, pages 6840--6851, 2020.
 
 \bibitem[Karras et~al.(2022)Karras, Aittala, Aila, and Laine]{karras2022}
 Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine.
 \newblock Elucidating the design space of diffusion-based generative models.
-\newblock In \emph{Advances in Neural Information Processing Systems}, 2022.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~35, pages 26565--26577, 2022.
 
 \bibitem[Meng et~al.(2022)Meng, He, Song, Song, Wu, Zhu, and Ermon]{meng2022}
 Chenlin Meng, Yutong He, Yang Song, Jiaming Song, Jiajun Wu, Jun-Yan Zhu, and Stefano Ermon.
@@ -103,7 +115,7 @@ Hyungjin Chung, Jeongsol Kim, Michael~T. McCann, Marc~L. Klasky, and Jong~Chul Y
 \bibitem[Rozet et~al.(2024)Rozet, Andry, Lanusse, and Louppe]{rozet2024}
 Fran{\c{c}}ois Rozet, G{\'e}r{\^o}me Andry, Fran{\c{c}}ois Lanusse, and Gilles Louppe.
 \newblock Learning diffusion priors from observations by expectation maximization.
-\newblock In \emph{Advances in Neural Information Processing Systems}, 2024.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~37, pages 87647--87682, 2024.
 
 \bibitem[Wang et~al.(2023)Wang, Yu, and Zhang]{wang2023}
 Yinhuai Wang, Jiwen Yu, and Jian Zhang.
@@ -113,7 +125,8 @@ Yinhuai Wang, Jiwen Yu, and Jian Zhang.
 \bibitem[Shumailov et~al.(2024)Shumailov, Shumaylov, Zhao, Papernot, Anderson, and Gal]{shumailov2024}
 Ilia Shumailov, Zakhar Shumaylov, Yiren Zhao, Nicolas Papernot, Ross Anderson, and Yarin Gal.
 \newblock {AI} models collapse when trained on recursively generated data.
-\newblock \emph{Nature}, 631:\penalty0 755--759, 2024.
+\newblock \emph{Nature}, 631\penalty0 (8022):\penalty0 755--759, 2024.
+\newblock \doi{10.1038/s41586-024-07566-y}.
 
 \bibitem[Alemohammad et~al.(2024)Alemohammad, Casco-Rodriguez, Luzi, Humayun, Babaei, LeJeune, Siahkoohi, and Baraniuk]{alemohammad2024}
 Sina Alemohammad, Josue Casco-Rodriguez, Lorenzo Luzi, Ahmed~Imtiaz Humayun, Hossein Babaei, Daniel LeJeune, Ali Siahkoohi, and Richard~G. Baraniuk.
@@ -123,27 +136,32 @@ Sina Alemohammad, Josue Casco-Rodriguez, Lorenzo Luzi, Ahmed~Imtiaz Humayun, Hos
 \bibitem[Donoghue et~al.(2020)Donoghue, Haller, Peterson, Varma, Sebastian, Gao, Noto, Lara, Wallis, Knight, Shestyuk, and Voytek]{donoghue2020}
 Thomas Donoghue, Matar Haller, Erik~J. Peterson, Paroma Varma, Priyadarshini Sebastian, Richard Gao, Torben Noto, Antonio~H. Lara, Joni~D. Wallis, Robert~T. Knight, Avgusta Shestyuk, and Bradley Voytek.
 \newblock Parameterizing neural power spectra into periodic and aperiodic components.
-\newblock \emph{Nature Neuroscience}, 23:\penalty0 1655--1665, 2020.
+\newblock \emph{Nature Neuroscience}, 23\penalty0 (12):\penalty0 1655--1665, 2020.
+\newblock \doi{10.1038/s41593-020-00744-x}.
 
 \bibitem[Khan et~al.(2018)Khan, Hashmi, Mamashli, Michmizos, Kitzbichler, Bharadwaj, Bekhti, Ganesan, Garel, Whitfield-Gabrieli, Gollub, Kong, Vaina, Rana, Stufflebeam, H{\"a}m{\"a}l{\"a}inen, and Kenet]{khan2018}
 Sheraz Khan, Javeria~A. Hashmi, Fahimeh Mamashli, Konstantinos Michmizos, Manfred~G. Kitzbichler, Hari Bharadwaj, Yousra Bekhti, Santosh Ganesan, Keri-Lee~A. Garel, Susan Whitfield-Gabrieli, Randy~L. Gollub, Jian Kong, Lucia~M. Vaina, Kunjan~D. Rana, Steven~M. Stufflebeam, Matti~S. H{\"a}m{\"a}l{\"a}inen, and Tal Kenet.
 \newblock Maturation trajectories of cortical resting-state networks depend on the mediating frequency band.
 \newblock \emph{NeuroImage}, 174:\penalty0 57--68, 2018.
+\newblock \doi{10.1016/j.neuroimage.2018.02.018}.
 
 \bibitem[Fischl et~al.(1999)Fischl, Sereno, Tootell, and Dale]{fischl1999}
 Bruce Fischl, Martin~I. Sereno, Roger B.~H. Tootell, and Anders~M. Dale.
 \newblock High-resolution intersubject averaging and a coordinate system for the cortical surface.
-\newblock \emph{Human Brain Mapping}, 8:\penalty0 272--284, 1999.
+\newblock \emph{Human Brain Mapping}, 8\penalty0 (4):\penalty0 272--284, 1999.
+\newblock \doi{10.1002/(SICI)1097-0193(1999)8:4<272::AID-HBM10>3.0.CO;2-4}.
 
 \bibitem[Alexander et~al.(2017)Alexander, Escalera, Ai, Andreotti, Febre, Mangone, Vega-Potler, Langer, Alexander, Kovacs, et~al.]{alexander2017}
 Lindsay~M. Alexander, Jasmine Escalera, Lei Ai, Charissa Andreotti, Karina Febre, Alexander Mangone, Natan Vega-Potler, Nicolas Langer, Alexis Alexander, Meagan Kovacs, et~al.
 \newblock An open resource for transdiagnostic research in pediatric mental health and learning disorders.
 \newblock \emph{Scientific Data}, 4:\penalty0 170181, 2017.
+\newblock \doi{10.1038/sdata.2017.181}.
 
 \bibitem[Babayan et~al.(2019)Babayan, Erbey, Kumral, Reinelt, Reiter, R{\"o}bbig, Schaare, Uhlig, Anwander, Bazin, et~al.]{babayan2019}
 Anahit Babayan, Miray Erbey, Deniz Kumral, Janis~D. Reinelt, Andrea M.~F. Reiter, Josefin R{\"o}bbig, H.~Lina Schaare, Marie Uhlig, Alfred Anwander, Pierre-Louis Bazin, et~al.
 \newblock A mind-brain-body dataset of {MRI}, {EEG}, cognition, emotion, and peripheral physiology in young and old adults.
 \newblock \emph{Scientific Data}, 6:\penalty0 180308, 2019.
+\newblock \doi{10.1038/sdata.2018.308}.
 
 \bibitem[Shoeb(2009)]{shoeb2009}
 Ali~H. Shoeb.
@@ -154,16 +172,18 @@ Ali~H. Shoeb.
 Paolo Detti, Giampaolo Vatti, and Garazi Zabalo Manrique~de Lara.
 \newblock {EEG} synchronization analysis for seizure prediction: A study on data of noninvasive recordings.
 \newblock \emph{Processes}, 8\penalty0 (7):\penalty0 846, 2020.
+\newblock \doi{10.3390/pr8070846}.
 
 \bibitem[Goldberger et~al.(2000)Goldberger, Amaral, Glass, Hausdorff, Ivanov, Mark, Mietus, Moody, Peng, and Stanley]{goldberger2000}
 Ary~L. Goldberger, Luis A.~N. Amaral, Leon Glass, Jeffrey~M. Hausdorff, Plamen~Ch. Ivanov, Roger~G. Mark, Joseph~E. Mietus, George~B. Moody, Chung-Kang Peng, and H.~Eugene Stanley.
 \newblock {PhysioBank}, {PhysioToolkit}, and {PhysioNet}: components of a new research resource for complex physiologic signals.
 \newblock \emph{Circulation}, 101\penalty0 (23):\penalty0 e215--e220, 2000.
+\newblock \doi{10.1161/01.CIR.101.23.e215}.
 
 \bibitem[Gretton et~al.(2012)Gretton, Borgwardt, Rasch, Sch{\"o}lkopf, and Smola]{gretton2012}
 Arthur Gretton, Karsten~M. Borgwardt, Malte~J. Rasch, Bernhard Sch{\"o}lkopf, and Alexander Smola.
 \newblock A kernel two-sample test.
-\newblock \emph{Journal of Machine Learning Research}, 13:\penalty0 723--773, 2012.
+\newblock \emph{Journal of Machine Learning Research}, 13\penalty0 (25):\penalty0 723--773, 2012.
 
 \bibitem[Pascual-Marqui(2002)]{pascualmarqui2002}
 Roberto~D. Pascual-Marqui.
@@ -173,6 +193,7 @@ Roberto~D. Pascual-Marqui.
 \bibitem[Perez et~al.(2018)Perez, Strub, de~Vries, Dumoulin, and Courville]{perez2018}
 Ethan Perez, Florian Strub, Harm de~Vries, Vincent Dumoulin, and Aaron Courville.
 \newblock {FiLM}: Visual reasoning with a general conditioning layer.
-\newblock In \emph{AAAI Conference on Artificial Intelligence}, 2018.
+\newblock In \emph{Proceedings of the AAAI Conference on Artificial Intelligence}, volume~32, 2018.
+\newblock \doi{10.1609/aaai.v32i1.11671}.
 
 \end{thebibliography}

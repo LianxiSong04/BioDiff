@@ -1,14 +1,20 @@
 % Bibliography for paper/condensed/main.tex.
-% Entries were written from memory, without access to the publishers' records.
-% Check authors, venue and year of each entry before submission.
+% Every entry was checked on 2026-11-30 against a publisher or index record:
+% Crossref (journal articles and the DOIs given here), PubMed (pascualmarqui2002,
+% gramfort2013, haufe2019), jmlr.org (gretton2012), proceedings.mlr.press
+% (chen2020), MIT DSpace (shoeb2009), and arXiv plus OpenAlex for the NeurIPS and
+% ICLR papers, which have no publisher DOI. ICLR entries carry no page numbers
+% because the proceedings have none.
 
 @article{jansen1995,
   author  = {Jansen, Ben H. and Rit, Vincent G.},
   title   = {Electroencephalogram and visual evoked potential generation in a mathematical model of coupled cortical columns},
   journal = {Biological Cybernetics},
   volume  = {73},
+  number  = {4},
   pages   = {357--366},
-  year    = {1995}
+  year    = {1995},
+  doi     = {10.1007/BF00199471}
 }
 
 @article{wendling2002,
@@ -16,8 +22,10 @@
   title   = {Epileptic fast activity can be explained by a model of impaired {GABAergic} dendritic inhibition},
   journal = {European Journal of Neuroscience},
   volume  = {15},
+  number  = {9},
   pages   = {1499--1508},
-  year    = {2002}
+  year    = {2002},
+  doi     = {10.1046/j.1460-9568.2002.01985.x}
 }
 
 @article{david2003,
@@ -25,8 +33,10 @@
   title   = {A neural mass model for {MEG/EEG}: coupling and neuronal dynamics},
   journal = {NeuroImage},
   volume  = {20},
+  number  = {3},
   pages   = {1743--1755},
-  year    = {2003}
+  year    = {2003},
+  doi     = {10.1016/j.neuroimage.2003.07.015}
 }
 
 @article{sanzleon2013,
@@ -35,7 +45,8 @@
   journal = {Frontiers in Neuroinformatics},
   volume  = {7},
   pages   = {10},
-  year    = {2013}
+  year    = {2013},
+  doi     = {10.3389/fninf.2013.00010}
 }
 
 @article{hamalainen1993,
@@ -43,8 +54,10 @@
   title   = {Magnetoencephalography---theory, instrumentation, and applications to noninvasive studies of the working human brain},
   journal = {Reviews of Modern Physics},
   volume  = {65},
+  number  = {2},
   pages   = {413--497},
-  year    = {1993}
+  year    = {1993},
+  doi     = {10.1103/RevModPhys.65.413}
 }
 
 @article{gramfort2013,
@@ -53,7 +66,8 @@
   journal = {Frontiers in Neuroscience},
   volume  = {7},
   pages   = {267},
-  year    = {2013}
+  year    = {2013},
+  doi     = {10.3389/fnins.2013.00267}
 }
 
 @article{fischl1999,
@@ -61,8 +75,10 @@
   title   = {High-resolution intersubject averaging and a coordinate system for the cortical surface},
   journal = {Human Brain Mapping},
   volume  = {8},
+  number  = {4},
   pages   = {272--284},
-  year    = {1999}
+  year    = {1999},
+  doi     = {10.1002/(SICI)1097-0193(1999)8:4<272::AID-HBM10>3.0.CO;2-4}
 }
 
 @article{khan2018,
@@ -71,9 +87,11 @@
   journal = {NeuroImage},
   volume  = {174},
   pages   = {57--68},
-  year    = {2018}
+  year    = {2018},
+  doi     = {10.1016/j.neuroimage.2018.02.018}
 }
 
+% No DOI exists for this article; PubMed ID 12575463.
 @article{pascualmarqui2002,
   author  = {Pascual-Marqui, Roberto D.},
   title   = {Standardized low-resolution brain electromagnetic tomography ({sLORETA}): technical details},
@@ -84,13 +102,16 @@
   year    = {2002}
 }
 
+% Published online in 2016; assigned to volume 32, issue 4 in July 2019.
 @article{haufe2019,
   author  = {Haufe, Stefan and Ewald, Arne},
   title   = {A simulation framework for benchmarking {EEG}-based brain connectivity estimation methodologies},
   journal = {Brain Topography},
   volume  = {32},
+  number  = {4},
   pages   = {625--642},
-  year    = {2019}
+  year    = {2019},
+  doi     = {10.1007/s10548-016-0498-y}
 }
 
 @article{sun2022,
@@ -100,7 +121,8 @@
   volume  = {119},
   number  = {31},
   pages   = {e2201128119},
-  year    = {2022}
+  year    = {2022},
+  doi     = {10.1073/pnas.2201128119}
 }
 
 @article{donoghue2020,
@@ -108,14 +130,18 @@
   title   = {Parameterizing neural power spectra into periodic and aperiodic components},
   journal = {Nature Neuroscience},
   volume  = {23},
+  number  = {12},
   pages   = {1655--1665},
-  year    = {2020}
+  year    = {2020},
+  doi     = {10.1038/s41593-020-00744-x}
 }
 
 @inproceedings{ho2020,
   author    = {Ho, Jonathan and Jain, Ajay and Abbeel, Pieter},
   title     = {Denoising diffusion probabilistic models},
   booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {33},
+  pages     = {6840--6851},
   year      = {2020}
 }
 
@@ -123,6 +149,8 @@
   author    = {Karras, Tero and Aittala, Miika and Aila, Timo and Laine, Samuli},
   title     = {Elucidating the design space of diffusion-based generative models},
   booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {35},
+  pages     = {26565--26577},
   year      = {2022}
 }
 
@@ -151,27 +179,36 @@
   author    = {Rozet, Fran{\c{c}}ois and Andry, G{\'e}r{\^o}me and Lanusse, Fran{\c{c}}ois and Louppe, Gilles},
   title     = {Learning diffusion priors from observations by expectation maximization},
   booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {37},
+  pages     = {87647--87682},
   year      = {2024}
 }
 
 @inproceedings{perez2018,
   author    = {Perez, Ethan and Strub, Florian and de Vries, Harm and Dumoulin, Vincent and Courville, Aaron},
   title     = {{FiLM}: Visual reasoning with a general conditioning layer},
-  booktitle = {AAAI Conference on Artificial Intelligence},
-  year      = {2018}
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {32},
+  year      = {2018},
+  doi       = {10.1609/aaai.v32i1.11671}
 }
 
 @inproceedings{he2022,
   author    = {He, Kaiming and Chen, Xinlei and Xie, Saining and Li, Yanghao and Doll{\'a}r, Piotr and Girshick, Ross},
   title     = {Masked autoencoders are scalable vision learners},
   booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition},
-  year      = {2022}
+  pages     = {15979--15988},
+  year      = {2022},
+  doi       = {10.1109/CVPR52688.2022.01553}
 }
 
 @inproceedings{chen2020,
   author    = {Chen, Ting and Kornblith, Simon and Norouzi, Mohammad and Hinton, Geoffrey},
   title     = {A simple framework for contrastive learning of visual representations},
   booktitle = {International Conference on Machine Learning},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {119},
+  pages     = {1597--1607},
   year      = {2020}
 }
 
@@ -180,8 +217,10 @@
   title   = {Uncovering the structure of clinical {EEG} signals with self-supervised learning},
   journal = {Journal of Neural Engineering},
   volume  = {18},
+  number  = {4},
   pages   = {046020},
-  year    = {2021}
+  year    = {2021},
+  doi     = {10.1088/1741-2552/abca18}
 }
 
 @article{kostas2021,
@@ -190,13 +229,16 @@
   journal = {Frontiers in Human Neuroscience},
   volume  = {15},
   pages   = {653659},
-  year    = {2021}
+  year    = {2021},
+  doi     = {10.3389/fnhum.2021.653659}
 }
 
 @inproceedings{yang2023,
   author    = {Yang, Chaoqi and Westover, M. Brandon and Sun, Jimeng},
   title     = {{BIOT}: Biosignal transformer for cross-data learning in the wild},
   booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {36},
+  pages     = {78240--78260},
   year      = {2023}
 }
 
@@ -211,16 +253,21 @@
   author    = {Tobin, Josh and Fong, Rachel and Ray, Alex and Schneider, Jonas and Zaremba, Wojciech and Abbeel, Pieter},
   title     = {Domain randomization for transferring deep neural networks from simulation to the real world},
   booktitle = {IEEE/RSJ International Conference on Intelligent Robots and Systems},
-  year      = {2017}
+  pages     = {23--30},
+  year      = {2017},
+  doi       = {10.1109/IROS.2017.8202133}
 }
 
+% An author correction to this article appeared in Nature 640, E6 (2025).
 @article{shumailov2024,
   author  = {Shumailov, Ilia and Shumaylov, Zakhar and Zhao, Yiren and Papernot, Nicolas and Anderson, Ross and Gal, Yarin},
   title   = {{AI} models collapse when trained on recursively generated data},
   journal = {Nature},
   volume  = {631},
+  number  = {8022},
   pages   = {755--759},
-  year    = {2024}
+  year    = {2024},
+  doi     = {10.1038/s41586-024-07566-y}
 }
 
 @inproceedings{alemohammad2024,
@@ -235,6 +282,7 @@
   title   = {A kernel two-sample test},
   journal = {Journal of Machine Learning Research},
   volume  = {13},
+  number  = {25},
   pages   = {723--773},
   year    = {2012}
 }
@@ -245,7 +293,8 @@
   journal = {Scientific Data},
   volume  = {6},
   pages   = {180308},
-  year    = {2019}
+  year    = {2019},
+  doi     = {10.1038/sdata.2018.308}
 }
 
 @article{alexander2017,
@@ -254,7 +303,8 @@
   journal = {Scientific Data},
   volume  = {4},
   pages   = {170181},
-  year    = {2017}
+  year    = {2017},
+  doi     = {10.1038/sdata.2017.181}
 }
 
 @phdthesis{shoeb2009,
@@ -271,7 +321,8 @@
   volume  = {8},
   number  = {7},
   pages   = {846},
-  year    = {2020}
+  year    = {2020},
+  doi     = {10.3390/pr8070846}
 }
 
 @article{goldberger2000,
@@ -281,5 +332,6 @@
   volume  = {101},
   number  = {23},
   pages   = {e215--e220},
-  year    = {2000}
+  year    = {2000},
+  doi     = {10.1161/01.CIR.101.23.e215}
 }
