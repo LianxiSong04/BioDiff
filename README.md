@@ -192,6 +192,11 @@ Not in the repository:
   seizure audit were not kept in the repository; details are in the project
   log.
 
+## AI use
+
+AI tools were used in this project to write and revise code and to assist
+with the literature review.
+
 ## Citation and license
 
 If you use this work, please cite the manuscript in `paper/condensed/`:
